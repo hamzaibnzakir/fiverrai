@@ -4,6 +4,8 @@ const PROFILE_PATTERN = /fiverr\.com\/sellers\/[^/]+\/edit/;
 let faiKeywords = '';
 let faiEnabled = true;
 let faiResearchEnabled = true;
+let faiWebResearch = true;
+let faiTypingSpeed = 'natural'; // 'natural' | 'fast'
 let _faiStop = false;
 
 // Appended to the prose-writing prompts so output reads like a real seller
@@ -19,10 +21,12 @@ WRITE LIKE A REAL PERSON, NOT AN AI:
 - CLARITY BEATS CLEVERNESS: a buyer skims this in seconds. If a phrase needs a second read to understand what they'd get, rewrite it plainly. Varying rhythm and word choice is good; being vague, cute, or ambiguous to sound "different" is not — every sentence should be instantly understandable on first read even as it avoids sounding templated.
 - A little natural imperfection (a casual aside, a direct "here's the deal") reads more human than flawless corporate polish.`;
 
-chrome.storage.local.get(['faiKeywords', 'faiEnabled', 'faiResearch'], (data) => {
+chrome.storage.local.get(['faiKeywords', 'faiEnabled', 'faiResearch', 'faiWebResearch', 'faiTypingSpeed'], (data) => {
   faiKeywords = data.faiKeywords || '';
   faiEnabled = data.faiEnabled !== false;
   faiResearchEnabled = data.faiResearch !== false;
+  faiWebResearch = data.faiWebResearch !== false;
+  faiTypingSpeed = data.faiTypingSpeed || 'natural';
 });
 
 function getProfile() {
@@ -77,6 +81,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.faiResearch !== undefined) {
       faiResearchEnabled = changes.faiResearch.newValue !== false;
     }
+    if (changes.faiWebResearch !== undefined) faiWebResearch = changes.faiWebResearch.newValue !== false;
+    if (changes.faiTypingSpeed !== undefined) faiTypingSpeed = changes.faiTypingSpeed.newValue || 'natural';
   }
 });
 
@@ -91,7 +97,8 @@ function applyEnabledState() {
 
 function rand(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
 function sleep(ms) { return _faiStop ? Promise.resolve() : new Promise(r => setTimeout(r, ms)); }
-function humanDelay() { return sleep(rand(400, 900)); }
+function isFast() { return faiTypingSpeed === 'fast'; }
+function humanDelay() { return sleep(isFast() ? rand(80, 160) : rand(400, 900)); }
 
 // QWERTY neighbour map — used to make the occasional typo believable (you
 // almost always mis-hit an adjacent key, not a random one).
@@ -112,6 +119,7 @@ function _typoFor(ch) {
 // Per-character delay: slower on word gaps, and a real "breath" after
 // sentence/clause punctuation, so the cadence isn't robotically even.
 function _charDelay(ch, prev) {
+  if (isFast()) return rand(8, 22);
   let d = rand(55, 145);
   if (ch === ' ') d += rand(10, 70);
   if (/[.!?]/.test(prev)) d += rand(180, 420);
@@ -148,7 +156,7 @@ async function humanType(el, text) {
     if (_faiStop) break;
 
     // ~4% of letters: fat-finger an adjacent key, pause, then correct it.
-    if (/[a-z]/i.test(char) && Math.random() < 0.04) {
+    if (!isFast() && /[a-z]/i.test(char) && Math.random() < 0.04) {
       const wrong = _typoFor(char);
       if (wrong) {
         current += wrong;
@@ -164,7 +172,7 @@ async function humanType(el, text) {
     emit(current, char, new InputEvent('input', { inputType: 'insertText', data: char, bubbles: true }));
 
     await sleep(_charDelay(char, prev));
-    if (Math.random() < 0.035) await sleep(rand(200, 560)); // mid-thought pause
+    if (!isFast() && Math.random() < 0.035) await sleep(rand(200, 560)); // mid-thought pause
     prev = char;
   }
 
@@ -202,19 +210,49 @@ function getKeywords() {
   return faiKeywords;
 }
 
-function setMsg() {} // no-op: status shown in button state
+// Floating status pill (bottom-right). Shows what the extension is doing on
+// multi-step fills (FAQs, requirements, packages) where a button label alone
+// can't keep up, and surfaces errors the old no-op setMsg() swallowed.
+let _faiToastTimer;
+function setMsg(text, kind = 'info') {
+  if (!text) return;
+  let el = document.getElementById('fai-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'fai-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.appendChild(el);
+  }
+  el.className = `fai-toast fai-toast--${kind} fai-toast--show`;
+  el.textContent = text;
+  clearTimeout(_faiToastTimer);
+  if (kind !== 'info') _faiToastTimer = setTimeout(() => el.classList.remove('fai-toast--show'), 3200);
+}
 
 function isVisible(el) {
   return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 }
 
-async function ask(prompt, system, temperature) {
+// opts: { schema, effort, maxTokens }
+//   schema — one of FAI_SCHEMAS (structured output, always-valid JSON)
+//   effort — 'low' (default, short copy) | 'medium' (long structured copy)
+async function ask(prompt, system, temperature, opts = {}) {
   const res = await chrome.runtime.sendMessage({
     type: 'AI_REQUEST',
-    payload: { prompt, systemPrompt: system, temperature }
+    payload: { prompt, systemPrompt: system, temperature, ...opts }
   });
+  if (!res) throw new Error('Extension was reloaded — refresh this page');
   if (res.error) throw new Error(res.error);
   return res.result;
+}
+
+// Parses model JSON. With structured outputs the text is already pure JSON;
+// the regex fallback covers an older model that ignored the schema.
+function parseJSON(raw, kind = 'object') {
+  try { return JSON.parse(raw); } catch {}
+  const m = raw.match(kind === 'array' ? /\[[\s\S]*\]/ : /\{[\s\S]*\}/);
+  try { return m ? JSON.parse(m[0]) : null; } catch { return null; }
 }
 
 // ── Live market research ────────────────────────────────────────────────
@@ -431,15 +469,18 @@ async function researchMarket(kw, setStatus) {
 
   try {
     setStatus?.('⟳ Researching market…');
-    // Both signals are independent — one failing never blocks the other.
-    const [gigsResult, autocompleteResult] = await Promise.allSettled([
+    // All three signals are independent and run in parallel — one failing
+    // never blocks the others.
+    const [gigsResult, autocompleteResult, webResult] = await Promise.allSettled([
       fetchFiverrGigs(kw),
       fetchAutocompleteTerms(kw),
+      fetchWebInsights(kw),
     ]);
     const gigs = gigsResult.status === 'fulfilled' ? gigsResult.value : [];
     const autocompleteTerms = autocompleteResult.status === 'fulfilled' ? autocompleteResult.value : null;
+    const webInsights = webResult.status === 'fulfilled' ? webResult.value : '';
 
-    if (!gigs.length && !autocompleteTerms) { setCachedResearch(kw, null); return null; }
+    if (!gigs.length && !autocompleteTerms && !webInsights) { setCachedResearch(kw, null); return null; }
 
     if (gigs.length) setStatus?.(`⟳ Found ${gigs.length} ranking gigs, analyzing…`);
     const prices = gigs.map(g => g.price).filter(Boolean);
@@ -451,6 +492,7 @@ async function researchMarket(kw, setStatus) {
       commonTerms: gigs.length ? topTerms(gigs.map(g => g.title)) : [],
       sampleTitles: gigs.slice(0, 8).map(g => g.title),
       autocompleteTerms: autocompleteTerms || [],
+      webInsights: webInsights || '',
     };
     setCachedResearch(kw, brief);
     return brief;
@@ -462,6 +504,35 @@ async function researchMarket(kw, setStatus) {
 
 function forceRefreshResearch(kw) {
   try { sessionStorage.removeItem(researchCacheKey(kw)); } catch {}
+  _forceWebRefresh = true;
+}
+
+// Claude web search layer: what buyers in this niche are asking for right
+// now, which angles are trending, and pricing chatter — the things a single
+// Fiverr search page can't show. Background caches it per niche for 6h, so
+// it costs one research call per niche, not one per button. Returns '' when
+// off, when no Claude key is set, or on any failure.
+let _forceWebRefresh = false;
+async function fetchWebInsights(kw) {
+  if (!faiWebResearch) return '';
+  const force = _forceWebRefresh;
+  _forceWebRefresh = false;
+  const res = await chrome.runtime.sendMessage({
+    type: 'MARKET_RESEARCH',
+    payload: {
+      niche: kw,
+      force,
+      systemPrompt: 'You are a Fiverr market analyst. Be concrete and brief. Never invent numbers you did not find.',
+      prompt: `Research the current Fiverr / freelance market for this service: "${kw}".
+Search at most 3 times. Then reply with ONLY 4-6 short bullet lines (no intro, no sources list) covering:
+- what buyers are specifically asking for in this niche right now
+- angles, tools or deliverables that are trending or in demand
+- typical price ranges you actually found, if any
+- one common buyer complaint sellers can address in their gig copy`,
+    },
+  }).catch(() => null);
+  const text = (res?.result || '').trim();
+  return text.slice(0, 1200);
 }
 
 // Turns a market brief into extra prompt context. Empty string if no brief
@@ -473,6 +544,7 @@ function marketContext(brief) {
   if (brief.medianPrice) lines.push(`- Live median price among top-ranking gigs right now: ~$${brief.medianPrice} (range $${brief.minPrice}-$${brief.maxPrice}, sampled from ${brief.count} current results)`);
   if (brief.commonTerms?.length) lines.push(`- Terms that repeat across top-ranking titles right now (weaker signal — reflects seller competition, not confirmed buyer demand): ${brief.commonTerms.join(', ')}`);
   if (brief.sampleTitles?.length) lines.push(`- A few real titles ranking right now (pattern reference only — never copy or closely mirror these): ${brief.sampleTitles.slice(0, 5).join(' | ')}`);
+  if (brief.webInsights) lines.push(`- Web research on current buyer demand (qualitative, secondary to the Fiverr data above):\n${brief.webInsights}`);
   if (!lines.length) return '';
   return `\n\nLIVE MARKET RESEARCH (real data just pulled from Fiverr for this niche):\n${lines.join('\n')}\nPrefer the autocomplete suggestions over the title-frequency terms when they conflict — they reflect what buyers actually search, not just what competitors happened to write. Ground pricing in the real median above rather than guessing. Never copy the sample titles.`;
 }
@@ -497,43 +569,55 @@ function findByNearbyText(selector, pattern, maxDepth = 6) {
 // ── Inline button factory ─────────────────────────────────────────────────────
 
 function makeBtn(label, onClick) {
+  label = label.replace(/^◆\s*/, '');
   const btn = document.createElement('button');
+  btn.type = 'button';
   btn.className = 'fai-field-btn';
-  btn.textContent = label;
+  const text = document.createElement('span');
+  btn.appendChild(text);
+  const setText = (t, state = 'idle') => {
+    text.textContent = t.replace(/^[⟳✓✗⚠◼]\s*/, '');
+    btn.dataset.state = state;
+  };
+  setText(label);
+
   let running = false;
-  const setStatus = (text) => { if (running) btn.textContent = text; };
+  const setStatus = (t) => { if (running) setText(t, 'running'); };
   btn.addEventListener('click', async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    // While running → act as Stop button
-    if (running) {
+    if (running) { // second click while running = Stop
       _faiStop = true;
       running = false;
-      btn.textContent = label;
+      setText(label);
+      setMsg('Stopped', 'warn');
       return;
     }
     const kw = getKeywords();
     if (!kw) {
-      btn.textContent = '⚠ Set keywords first';
-      setTimeout(() => { btn.textContent = label; }, 2200);
+      setText('Add a niche first', 'error');
+      document.getElementById('fai-gig-niche')?.focus();
+      setTimeout(() => setText(label), 2200);
       return;
     }
     _faiStop = false;
     running = true;
-    btn.textContent = '◼ Stop';
+    setText('Working… click to stop', 'running');
     try {
       await onClick(kw, setStatus);
+      running = false;
       if (!_faiStop) {
-        btn.textContent = '✓ Done';
-        setTimeout(() => { btn.textContent = label; running = false; }, 2500);
+        setText('Done', 'done');
+        setTimeout(() => { if (!running) setText(label); }, 2500);
       } else {
-        btn.textContent = label;
-        running = false;
+        setText(label);
       }
     } catch (err) {
       running = false;
-      btn.textContent = _faiStop ? label : ('✗ ' + err.message.slice(0, 36));
-      if (!_faiStop) setTimeout(() => { btn.textContent = label; }, 3500);
+      if (_faiStop) { setText(label); return; }
+      setText(err.message.slice(0, 48), 'error');
+      setMsg(err.message, 'error');
+      setTimeout(() => { if (!running) setText(label); }, 4000);
     }
   });
   return btn;
@@ -562,10 +646,10 @@ function injectNicheBar() {
   bar.id = 'fai-niche-bar';
   bar.className = 'fai-niche-bar';
   bar.innerHTML = `
-    <label>◆ Niche</label>
+    <label for="fai-gig-niche">Gig niche</label>
     <input id="fai-gig-niche" type="text" autocomplete="off">
-    <button id="fai-refresh-research" type="button" title="Refresh live market data for this niche">🔄</button>
-    <span id="fai-research-status">powers all AI buttons</span>
+    <span id="fai-research-status">Used by every AI button on this gig</span>
+    <button id="fai-refresh-research" type="button" title="Pull fresh market data for this niche">Refresh data</button>
   `;
   container.before(bar);
 
@@ -577,21 +661,22 @@ function injectNicheBar() {
   refreshBtn.addEventListener('click', async (e) => {
     e.preventDefault();
     const kw = getKeywords();
-    if (!kw) { statusEl.textContent = '⚠ set a niche first'; setTimeout(() => { statusEl.textContent = 'powers all AI buttons'; }, 2000); return; }
+    if (!kw) { statusEl.textContent = 'Type a niche first'; setTimeout(() => { statusEl.textContent = 'Used by every AI button on this gig'; }, 2000); return; }
     forceRefreshResearch(kw);
     refreshBtn.disabled = true;
     const brief = await researchMarket(kw, (t) => { statusEl.textContent = t; });
     refreshBtn.disabled = false;
     if (!brief) {
-      statusEl.textContent = '— no live market data found for this niche';
+      statusEl.textContent = 'No live market data found for this niche';
     } else {
       const parts = [];
       if (brief.count) parts.push(`${brief.count} live gigs`);
       if (brief.medianPrice) parts.push(`~$${brief.medianPrice} median`);
       if (brief.autocompleteTerms?.length) parts.push(`${brief.autocompleteTerms.length} search suggestions`);
-      statusEl.textContent = parts.length ? `✓ market data refreshed — ${parts.join(', ')}` : '✓ market data refreshed';
+      if (brief.webInsights) parts.push('web insights');
+      statusEl.textContent = parts.length ? `Market data: ${parts.join(', ')}` : 'Market data refreshed';
     }
-    setTimeout(() => { statusEl.textContent = 'powers all AI buttons'; }, 4000);
+    setTimeout(() => { statusEl.textContent = 'Used by every AI button on this gig'; }, 4000);
   });
 
   // Restore saved niche for this gig session
@@ -686,9 +771,11 @@ Rules:
 - Each tag MAX 20 characters total (Fiverr's hard limit per tag) — 2-3 short words, not 1.
 - Each tag should open a genuinely different search query than the others — vary the angle (tool, outcome, audience, technique) rather than 5 close variations of the same phrase.
 - Tags should extend the gig's search footprint beyond the obvious title phrase, not just restate it — think about how a buyer might search this differently than how a seller would title it.
-Return ONLY a comma-separated list. Example: algo trading, mt5 bot, python trading, expert advisor, automated trading${marketContext(brief)}`
+Return JSON: {"tags": ["...", "...", "...", "...", "..."]}. Example tags: algo trading, mt5 bot, python trading, expert advisor, automated trading${marketContext(brief)}`,
+        undefined, { schema: FAI_SCHEMAS.tags }
       );
-      const tags = raw.split(',')
+      const parsedTags = parseJSON(raw)?.tags;
+      const tags = (Array.isArray(parsedTags) ? parsedTags : raw.split(','))
         .map(t => t.trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 20).trim())
         .filter(Boolean)
         .slice(0, 5);
@@ -744,11 +831,8 @@ JSON only.`;
       }
 
       async function generatePkgs() {
-        const raw = await ask(`Keywords: ${kw}`, packagesPrompt);
-        let parsed;
-        try { parsed = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]); }
-        catch { return null; }
-        return normalisePkgs(parsed);
+        const raw = await ask(`Keywords: ${kw}`, packagesPrompt, undefined, { schema: FAI_SCHEMAS.packages, effort: 'medium' });
+        return normalisePkgs(parseJSON(raw));
       }
 
       let pkgs = await generatePkgs();
@@ -884,9 +968,8 @@ Output JSON only, no markdown, no char counts.${marketContext(brief)}${HUMAN_VOI
       }
 
       async function generateDescription(extra = '') {
-        const data = await ask(`Keywords: ${kw}`, descPrompt + extra, 0.95);
-        let d;
-        try { d = JSON.parse(data.match(/\{[\s\S]*\}/)?.[0]); } catch { return null; }
+        const data = await ask(`Keywords: ${kw}`, descPrompt + extra, 0.95, { schema: FAI_SCHEMAS.description, effort: 'medium' });
+        const d = parseJSON(data);
         if (!d?.hook || !Array.isArray(d.develop)) return null;
         return d;
       }
@@ -942,7 +1025,8 @@ Output JSON only, no markdown, no char counts.${marketContext(brief)}${HUMAN_VOI
       setMsg('Description filled!', 'success');
     });
     btn.style.marginBottom = '6px';
-    btn.style.display = 'block';
+    btn.style.display = 'flex';
+    btn.style.width = 'fit-content';
     toolbar.before(btn);
   }
 
@@ -977,14 +1061,7 @@ Cover these 5 real buyer concerns, in this order:
 3. ${concerns[2]}
 4. ${concerns[3]}
 5. ${concerns[4]}
-Return ONLY valid JSON array:
-[
-  { "question": "...", "answer": "..." },
-  { "question": "...", "answer": "..." },
-  { "question": "...", "answer": "..." },
-  { "question": "...", "answer": "..." },
-  { "question": "...", "answer": "..." }
-]
+Return ONLY valid JSON: { "faqs": [ { "question": "...", "answer": "..." }, ... exactly 5 items ] }
 RULES:
 - NEVER mention email, phone, WhatsApp, Telegram, Skype, Discord, or PayPal, or invite communication/payment off-platform — Fiverr TOS violation.
 - No unverifiable guarantees ("100% guaranteed," "#1," fake certifications) and no emojis or ALL-CAPS.
@@ -997,11 +1074,10 @@ RULES:
 JSON only, no markdown.`;
 
       async function generateFaqs() {
-        const raw = await ask(`Keywords: ${kw}`, faqPrompt, 0.95);
-        try {
-          const arr = JSON.parse(raw.match(/\[[\s\S]*\]/)?.[0]);
-          return Array.isArray(arr) && arr.length ? arr : null;
-        } catch { return null; }
+        const raw = await ask(`Keywords: ${kw}`, faqPrompt, 0.95, { schema: FAI_SCHEMAS.faqs });
+        const parsed = parseJSON(raw);
+        const arr = Array.isArray(parsed) ? parsed : parsed?.faqs || parseJSON(raw, 'array');
+        return Array.isArray(arr) && arr.length ? arr : null;
       }
 
       let faqs = await generateFaqs();
@@ -1071,23 +1147,19 @@ function injectPage4() {
     const raw = await ask(`Keywords: ${kw}`,
       `Write 3 buyer requirement questions for a Fiverr gig about: ${kw}
 These are questions the seller asks the buyer when they place an order.
-Return ONLY valid JSON array:
-[
-  { "question": "...", "required": true },
-  { "question": "...", "required": true },
-  { "question": "...", "required": false }
-]
+Return ONLY valid JSON: { "requirements": [ { "question": "...", "required": true }, ... exactly 3 items ] }
 Rules:
 - Each question under 380 characters
 - Ask for: 1) project specs/details, 2) technical preferences/requirements, 3) timeline or extra info
 - Be specific to the gig type
 - required: true for essential info, false for optional
-JSON only.`
+JSON only.`,
+      undefined, { schema: FAI_SCHEMAS.requirements }
     );
 
-    let reqs;
-    try { reqs = JSON.parse(raw.match(/\[[\s\S]*\]/)?.[0]); }
-    catch { throw new Error('Could not parse requirements — try again'); }
+    const parsedReqs = parseJSON(raw);
+    const reqs = Array.isArray(parsedReqs) ? parsedReqs : parsedReqs?.requirements || parseJSON(raw, 'array');
+    if (!Array.isArray(reqs) || !reqs.length) throw new Error('Could not parse requirements — try again');
 
     for (let i = 0; i < reqs.length; i++) {
       if (_faiStop) break;
@@ -1484,11 +1556,11 @@ Rules:
 - icons: 6 short GENERIC icon descriptions that visually represent tools/concepts associated with this niche — describe the shape/concept only, e.g. for a Python gig: "coiled snake icon", "terminal window icon", "gear/cog icon", "cloud icon", "database cylinder icon", "shipping box icon". Do NOT name a specific real brand/product to be rendered as its actual logo (never "the Shopify logo", "the Python logo", etc.) — reproducing a real trademark on a gig thumbnail without authorization risks the gig being flagged, and most image tools won't render brand marks accurately anyway. If you want to reference a real tool, describe a generic icon that evokes it conceptually instead of naming its logo.
 - features: 6-8 short (2-4 word) distinct things included in this exact service, each different from the others and from line1/line2/subtitle. Only meaningfully used by the "presenter" tone's infographic layout, but always fill it in.
 - tone guide: "presenter" = the DEFAULT for most real service gigs (web/app/store design, marketing, consulting, coaching, business services, video/design work) — a professional human photo builds buyer trust and is what top-performing gigs in these categories actually use. "bold" = pure tech/trading/automation gigs where an abstract poster fits better than a person. "corporate" = B2B/consulting gigs that specifically want zero human photo. "playful" = social media/entertainment/casual creative services. "elegant" = luxury branding/high-end design/wedding/premium creative services. "minimal" = anything where the service itself is the whole story and needs zero decoration (pure copywriting, pure code, pure data work). When genuinely unsure, prefer "presenter" — it matches the most common high-converting pattern on the platform.
-JSON only, no markdown.`
+JSON only, no markdown.`,
+      undefined, { schema: FAI_SCHEMAS.imagePrompt }
     );
 
-    let d;
-    try { d = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]); } catch { d = null; }
+    const d = parseJSON(raw);
     if (!d || !d.line1 || !d.line2) throw new Error('Could not build image prompt — try again');
     d.line1 = d.line1.toUpperCase();
     d.line2 = d.line2.toUpperCase();
@@ -1537,45 +1609,14 @@ function findNearbyBtn(el, pattern, maxLevels = 12) {
   return null;
 }
 
-// ── API interceptor injected into page context ────────────────────────────────
-// Overrides fetch/XHR so we capture Fiverr's raw API responses containing
-// company and skill lists — no letter-cycling, just one dropdown open per list.
-
+// ── API interceptor (page-hook.js, MAIN world) ───────────────────────────────
+// page-hook.js is registered in manifest.json with "world": "MAIN", so it
+// runs in Fiverr's own JS context without injecting an inline <script> —
+// the old inline injection could be silently blocked by the page's CSP.
+// It stays dormant (zero cloning of responses) until we switch it on here,
+// and switches itself off again after 30s.
 function injectApiInterceptor() {
-  if (document.getElementById('fai-interceptor')) return;
-  const s = document.createElement('script');
-  s.id = 'fai-interceptor';
-  s.textContent = `(function(){
-    if (window.__faiActive) return;
-    window.__faiActive = true;
-
-    function emit(url, text) {
-      try {
-        const data = JSON.parse(text);
-        window.dispatchEvent(new CustomEvent('__faiCapture', { detail: { url, data } }));
-      } catch(e) {}
-    }
-
-    const oFetch = window.fetch;
-    window.fetch = async function(...a) {
-      const url = typeof a[0] === 'string' ? a[0] : (a[0]?.url || '');
-      const res = await oFetch.apply(this, a);
-      res.clone().text().then(t => emit(url, t)).catch(() => {});
-      return res;
-    };
-
-    const oOpen = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function(m, url) {
-      this.__fUrl = url || '';
-      return oOpen.apply(this, arguments);
-    };
-    const oSend = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.send = function() {
-      this.addEventListener('load', () => emit(this.__fUrl, this.responseText));
-      return oSend.apply(this, arguments);
-    };
-  })();`;
-  (document.head || document.documentElement).appendChild(s);
+  window.dispatchEvent(new CustomEvent('__faiActivate'));
 }
 
 // Resolve when any captured API response contains a list matching the predicate
@@ -1587,7 +1628,13 @@ function waitForCapture(predicate, timeoutMs = 8000) {
     }, timeoutMs);
 
     function handler(e) {
-      const result = predicate(e.detail.url, e.detail.data);
+      let url, data;
+      try {
+        const d = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail;
+        url = d.url;
+        data = d.text !== undefined ? JSON.parse(d.text) : d.data;
+      } catch { return; }
+      const result = predicate(url, data);
       if (result) {
         clearTimeout(timer);
         window.removeEventListener('__faiCapture', handler);
@@ -1882,11 +1929,11 @@ Return ONLY valid JSON:
   "currentlyWorking": true,
   "description": "3-4 sentences describing what you built, the technologies/tools used, the problems solved, and the outcomes. 400-550 chars. No markdown. Do NOT mention ratings, star ratings, prices, earnings, client counts, percentages, or platform metrics."
 }${HUMAN_VOICE}
-JSON only.`
+JSON only.`,
+      undefined, { schema: FAI_SCHEMAS.workExp }
     );
-    let exp;
-    try { exp = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]); }
-    catch { throw new Error('Parse failed — try again'); }
+    const exp = parseJSON(raw);
+    if (!exp?.title) throw new Error('Parse failed — try again');
 
     // Ensure company is actually in the fetched list
     const match = companyList.find(c => c.toLowerCase() === exp.company?.toLowerCase())
@@ -2120,18 +2167,14 @@ function injectSkills() {
 Choose ONLY from this exact list (these are the real options in Fiverr's database):
 ${skillPoolStr}
 
-Return ONLY a JSON array of exactly 6 strings, copied verbatim from the list above:
-["...", "...", "...", "...", "...", "..."]
-JSON array only.`
+Return ONLY JSON: {"skills": [exactly 6 strings copied verbatim from the list above]}`
       : `List 6 specific Fiverr skill names for a freelancer in: ${kw}.
-Short phrases (1-3 words). Return ONLY a JSON array:
-["Python automation", "Algorithmic trading", "Trading bot", "Forex trading", "Bot development", "MT4 expert advisor"]
-JSON array only.`;
+Short phrases (1-3 words). Return ONLY JSON, e.g.:
+{"skills": ["Python automation", "Algorithmic trading", "Trading bot", "Forex trading", "Bot development", "MT4 expert advisor"]}`;
 
-    const skillRaw = await ask(`Niche: ${kw}`, prompt);
-    let skillsToAdd = [];
-    try { skillsToAdd = JSON.parse(skillRaw.match(/\[[\s\S]*\]/)?.[0]) || []; }
-    catch { skillsToAdd = []; }
+    const skillRaw = await ask(`Niche: ${kw}`, prompt, undefined, { schema: FAI_SCHEMAS.skills });
+    const parsedSkills = parseJSON(skillRaw);
+    let skillsToAdd = Array.isArray(parsedSkills) ? parsedSkills : parsedSkills?.skills || parseJSON(skillRaw, 'array') || [];
     skillsToAdd = skillsToAdd.filter(Boolean).slice(0, 6);
     if (!skillsToAdd.length) throw new Error('Could not generate skills — try again');
 
@@ -2243,8 +2286,16 @@ function scanAndInject() {
   }
 }
 
+// The content script runs on every fiverr.com page (Fiverr is a single-page
+// app, so the editor can be reached without a reload), but the expensive
+// DOM scans only run on the gig editor and profile editor URLs.
+function onEditorPage() {
+  return GIG_PATTERN.test(location.href) || PROFILE_PATTERN.test(location.href);
+}
+
 let debounce;
 new MutationObserver(() => {
+  if (!faiEnabled || !onEditorPage()) return;
   clearTimeout(debounce);
   debounce = setTimeout(scanAndInject, 600);
 }).observe(document.body, { childList: true, subtree: true });

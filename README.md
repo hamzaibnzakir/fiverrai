@@ -7,7 +7,7 @@ Originally forked from an open-source Groq-only autofill tool and substantially 
 ![Chrome Extension](https://img.shields.io/badge/Chrome-Extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)
 ![Firefox Add-on](https://img.shields.io/badge/Firefox-Add--on-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-green?style=for-the-badge)
-![Claude](https://img.shields.io/badge/Claude-Sonnet%205-D97757?style=for-the-badge)
+![Claude](https://img.shields.io/badge/Claude-Sonnet%205.5-1B2430?style=for-the-badge)
 ![Groq](https://img.shields.io/badge/Groq-Free%20Tier-orange?style=for-the-badge)
 
 ---
@@ -25,7 +25,31 @@ See [Security / No API Leaks](#security--no-api-leaks) further down for the full
 
 ---
 
-## What's new in this build
+## What changed in v4 (November 2026)
+
+**Fixed**
+- **Qwen 3.6 27B stopped working** — Groq shut it down on 2026-09-14. It's replaced by `qwen/qwen3.8-27b`, and anyone who had it saved is moved over automatically.
+- **Claude outages no longer block you.** A Claude 5xx/529, timeout or network error now falls through to Groq. Before, it showed an error even when a working Groq key was configured.
+- **The network hook can't be blocked by Fiverr's CSP.** The fetch/XHR listener used for skills, companies and autocomplete moved from an injected inline `<script>` to `page-hook.js`, registered with `"world": "MAIN"`. It stays dormant until a feature switches it on for 30 seconds.
+- **Claude web research is actually wired in.** `handleMarketResearch` existed but nothing called it.
+
+**Faster and cheaper**
+- **Current models:** Claude Sonnet 5.5 (default), Haiku 5.5, Opus 5.5. Saved Sonnet 5 / Opus 4.8 / Haiku 4.5 choices are upgraded once.
+- **Per-task effort.** Short copy (title, tags, FAQs, bio) runs at `low`, long structured copy (description, packages, CV) at `medium`. Sonnet 5.5 defaults to `high`, which spent most of each request thinking about a 60-character title.
+- **Structured outputs** on every JSON task (Claude `output_config.format`, Groq strict `json_schema`). Responses are always valid JSON, so the parse-fail → retry round-trip is gone. Schemas live in `schemas.js`.
+- **Groq rate limits:** a short `retry-after` (≤ 8s) is waited out once on the last key, instead of failing over to paid Claude straight away.
+- **Web insights** use `web_search_20260318` (dynamic filtering, fewer input tokens), max 3 searches, cached 6 hours per niche — five Generate clicks cost one research call. Falls back to the basic search tool on models that need it.
+- **Fast typing mode** (popup → Profile → Typing speed) fills fields almost instantly; Natural keeps the human pace.
+- **Editor-only scanning:** the DOM observer no longer re-scans on every Fiverr page, only gig and profile editors.
+- `anthropic-version: 2026-10-21`, 60s request timeouts, `pause_turn` handling for long searches.
+
+**Redesigned**
+- New popup: light theme with a dark-mode mirror, a readiness strip (which keys are set, which research is on, today's run count), segmented tabs, backup keys tucked away, model lists generated from `models.js`, and a local-only usage summary.
+- On-page buttons show running / done / error states, the niche bar was rebuilt, and a status pill (bottom-right) reports progress and errors that used to be swallowed.
+
+---
+
+## Earlier changes (v3)
 
 | Feature | Before | Now |
 |---|---|---|
@@ -58,7 +82,7 @@ As of Claude Opus 4.7+/4.8 and Claude Sonnet 5, Anthropic's Messages API hard-re
 - **5 FAQs** — Buyer-voiced questions with personal, specific, first-person answers, same TOS-safety rules as the description
 - **Buyer Requirements** — Auto-fills and marks required
 - **Gig Thumbnail Prompt** — writes a tone-matched, click-optimized poster prompt (12 palettes × 5 style families) and copies it to your clipboard — paste into any image generator you prefer
-- **Per-Gig Niche Input** — a niche bar is injected on each gig page, with a 🔄 button to force-refresh live market data
+- **Per-Gig Niche Input** — a niche bar is injected on each gig page, with a **Refresh data** button to force-refresh live market data
 
 ### Seller Profile
 - **Bio / About**, **Work Experience**, **Skills** — personalized with your name, years, and country
@@ -91,7 +115,7 @@ This is a single build that works in both Chrome and Firefox — no separate dow
 
 ### Firefox
 1. Open Firefox → `about:debugging` → **This Firefox** (left sidebar)
-2. Click **Load Temporary Add-on…** → select `manifest.json` inside this folder
+2. Click **Load Temporary Add-on…** → select `manifest.json` inside this folder (Firefox 128+ is required for the page hook)
 3. The ✦ icon appears immediately
 
 **Firefox persistence note:** this temporary-load method only lasts until Firefox restarts — Firefox requires either a free Mozilla signature (submit the zipped folder at https://addons.mozilla.org/developers/ under "On your own" unlisted distribution, install the signed `.xpi` you get back) or running Firefox Developer Edition/Nightly with `xpinstall.signatures.required` set to `false` in `about:config` for it to survive a restart. Chrome has no equivalent restriction.
@@ -100,10 +124,10 @@ This is a single build that works in both Chrome and Firefox — no separate dow
 
 ## Setup
 
-1. Click the extension icon → **AI Provider** tab
-2. Paste an Anthropic (Claude) key and/or a free Groq key, pick which one goes first, click **◆ Save**
-3. **Keywords** tab → fill in your profile info (name, years, country) and profile niche → **◆ Save Profile**
-4. Same screen → toggle **Live Market Research** on/off (on by default)
+1. Click the extension icon → **AI** tab
+2. Paste an Anthropic (Claude) key and/or a free Groq key, pick which one to try first, click **Save**, then **Test**
+3. **Profile** tab → fill in your name, years, country and profile niche → **Save profile**
+4. Same tab → choose Live market research, Web insights and Typing speed
 
 You need **at least one** of Claude or Groq. That's it — there's no separate image-provider key anymore.
 
@@ -113,13 +137,13 @@ You need **at least one** of Claude or Groq. That's it — there's no separate i
 
 ### Gig Pages
 1. Go to **Selling → Gigs → Create a New Gig** (or edit existing)
-2. A **◆ Niche** bar appears at the top of the editor — type your gig niche there. A 🔄 button next to it force-refreshes live market data for that niche on demand
-3. Click any **◆ Generate** button to fill that field — market research runs automatically the first time and is reused for the rest of that niche's generations
-4. On the Gallery step, click **◆ Generate Image Prompt** to copy a thumbnail prompt for pasting into any image tool
+2. A **Gig niche** bar appears at the top of the editor — type your gig niche there. The **Refresh data** button next to it force-refreshes live market data for that niche on demand
+3. Click any **Generate** button to fill that field — market research runs automatically the first time and is reused for the rest of that niche's generations
+4. On the Gallery step, click **Generate Image Prompt** to copy a thumbnail prompt for pasting into any image tool
 5. Review everything and click **Save & Continue**
 
 ### Profile Page (`fiverr.com/sellers/.../edit`)
-- **◆ Generate About**, **◆ Generate Work Experience**, **◆ Add Skills**
+- **Generate About**, **Generate Work Experience**, **Add Skills**
 
 ---
 
@@ -153,10 +177,13 @@ If both come back empty, `researchMarket()` returns `null` and **every** calling
 ```
 brainbox-gig-ai/
 ├── manifest.json       # MV3 config
-├── background.js       # Service worker — Claude/Groq calls only
+├── models.js           # Model IDs, defaults and retired-model upgrades (shared)
+├── schemas.js          # JSON schemas for structured outputs (shared)
+├── background.js       # Service worker — Claude/Groq calls, research cache, usage counter
 ├── content.js          # Injected into Fiverr — AI buttons, market research, automation
-├── styles.css          # Injected button and niche bar styles
-├── popup.html          # Popup UI — Keywords, AI Provider tabs
+├── page-hook.js        # MAIN-world fetch/XHR listener, dormant until switched on
+├── styles.css          # Injected button, niche bar and status pill styles
+├── popup.html          # Popup UI — Profile, AI, CV tabs
 ├── popup.js            # Popup logic
 ├── fetch-lists.js      # One-time console script to fetch skills from Fiverr's own API
 ├── data/
@@ -202,7 +229,7 @@ Prompt copied to clipboard — paste into any image tool you like
 | Layer | Tech |
 |---|---|
 | Extension | Chrome MV3, Vanilla JS |
-| Text AI | Anthropic Claude (`claude-sonnet-5` default) primary, Groq (`llama-3.3-70b-versatile` default) free fallback |
+| Text AI | Anthropic Claude (`claude-sonnet-5-5` default) primary, Groq (`openai/gpt-oss-120b` default) free fallback |
 | Market data | Fiverr's own search-results page, same-origin fetch from `content.js` |
 | Storage | `chrome.storage.sync` (keys/model/provider) + `chrome.storage.local` (profile/skills) + `sessionStorage` (per-niche research cache) |
 

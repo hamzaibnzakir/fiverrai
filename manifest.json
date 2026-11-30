@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Brainbox Gig AI — Fiverr Autofill",
-  "version": "3.2.0",
-  "description": "Brainbox Ecom Lab's AI copilot for Fiverr: autofills gig pages and seller profile with Claude (or free Groq) using human-like typing, live market research, and click-optimized thumbnail prompts.",
-  "permissions": ["storage", "tabs"],
+  "version": "4.0.0",
+  "description": "Brainbox Ecom Lab's AI copilot for Fiverr: fills gig pages and seller profile with Claude or free Groq, grounded in live Fiverr market research.",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
   "host_permissions": [
     "https://www.fiverr.com/*",
     "https://api.anthropic.com/*",
@@ -11,13 +14,33 @@
   ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "scripts": [
+      "models.js",
+      "background.js"
+    ]
   },
   "content_scripts": [
     {
-      "matches": ["https://www.fiverr.com/*"],
-      "js": ["content.js"],
-      "css": ["styles.css"],
+      "matches": [
+        "https://www.fiverr.com/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.fiverr.com/*"
+      ],
+      "js": [
+        "schemas.js",
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
       "run_at": "document_idle"
     }
   ],
@@ -37,7 +60,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "brainbox-gig-ai@brainboxecomlab.com",
-      "strict_min_version": "109.0"
+      "strict_min_version": "128.0"
     }
   }
 }

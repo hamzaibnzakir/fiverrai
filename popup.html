@@ -5,423 +5,427 @@
 <title>Brainbox Gig AI</title>
 <style>
 :root {
-  --bg:        #0B0B14;
-  --surface:   #14141F;
-  --surface-2: #0E0E1A;
-  --surface-3: #1C1C2B;
-  --border:    #262636;
-  --accent:    #7C5CFC;
-  --accent-hi: #8F73FF;
-  --accent-2:  #22D3EE;
-  --grad:      linear-gradient(135deg, #7C5CFC 0%, #22D3EE 100%);
-  --text:      #E7E7F0;
-  --text-dim:  #9A9AB5;
-  --text-mute: #5E5E78;
-  --danger:    #FF5C7C;
-  --success:   #34D399;
+  --ink:      #1B2430;
+  --ink-2:    #4A5565;
+  --ink-3:    #7A8494;
+  --paper:    #FFFFFF;
+  --panel:    #F2F4F7;
+  --line:     #DCE1E8;
+  --teal:     #0F766E;
+  --teal-hi:  #0B5F58;
+  --mark:     #F5C518;
+  --ok:       #15803D;
+  --warn:     #B45309;
+  --bad:      #C2410C;
+  --radius:   10px;
+  --display:  ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --body:     system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink:   #E9EDF2;
+    --ink-2: #B5BDC9;
+    --ink-3: #8691A0;
+    --paper: #151A21;
+    --panel: #1D242D;
+    --line:  #2C3540;
+    --teal:  #2BB3A6;
+    --teal-hi: #3CC7B9;
+    --ok:    #4ADE80;
+    --warn:  #FBBF24;
+    --bad:   #FB923C;
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  width: 370px;
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 13px;
-  line-height: 1.45;
-  background-image:
-    radial-gradient(600px 220px at 100% -6%, rgba(124,92,252,0.18), transparent 70%),
-    radial-gradient(500px 200px at -10% 0%, rgba(34,211,238,0.10), transparent 70%);
+  width: 372px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px/1.45 var(--body);
 }
 
-/* Header */
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+
+/* ── Header ───────────────────────────────────────── */
 .header {
-  padding: 15px 16px;
-  display: flex; align-items: center; gap: 12px;
-  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px 12px;
 }
-.logo {
-  width: 38px; height: 38px;
-  background: var(--grad);
-  border-radius: 11px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 18px; color: #fff;
-  box-shadow: 0 4px 18px rgba(124,92,252,0.45);
-  flex-shrink: 0;
+.mark {
+  width: 32px; height: 32px; flex-shrink: 0;
+  border-radius: 9px; background: #1B2430;
+  display: grid; place-items: center;
 }
-.header-info { flex: 1; }
-.header-title {
-  font-size: 14.5px; font-weight: 700; color: #fff; letter-spacing: -0.2px;
-}
-.header-sub { font-size: 10.5px; color: var(--text-mute); margin-top: 2px; }
-.status-pill {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 20px;
-  background: rgba(52,211,153,0.10); border: 1px solid rgba(52,211,153,0.45);
-  font-size: 10.5px; font-weight: 600; color: var(--success); flex-shrink: 0;
-}
-.status-dot {
-  width: 6px; height: 6px; background: var(--success); border-radius: 50%;
-  box-shadow: 0 0 6px var(--success);
-}
+@media (prefers-color-scheme: dark) { .mark { box-shadow: inset 0 0 0 1px #3A4552; } }
+.mark svg { width: 18px; height: 18px; }
+.brand { flex: 1; min-width: 0; }
+.brand h1 { font: 700 15px/1.2 var(--display); letter-spacing: -0.2px; }
+.brand p { font-size: 11px; color: var(--ink-3); }
 
-/* Tabs */
+/* ── Readiness strip ──────────────────────────────── */
+.ready {
+  display: grid; grid-template-columns: 1fr 1fr 1fr;
+  margin: 0 16px; border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden;
+}
+.ready > div { padding: 8px 10px; }
+.ready > div + div { border-left: 1px solid var(--line); }
+.ready dt { font-size: 10.5px; color: var(--ink-3); }
+.ready dd { font: 650 13px/1.3 var(--display); display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex-shrink: 0; }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.ready .runs { font-variant-numeric: tabular-nums; }
+.ready .runs b {
+  background: linear-gradient(transparent 55%, var(--mark) 55%, var(--mark) 90%, transparent 90%);
+  font-weight: 750; padding: 0 1px;
+}
+@media (prefers-color-scheme: dark) { .ready .runs b { color: var(--paper); background: var(--mark); border-radius: 3px; padding: 0 4px; } }
+
+/* ── Tabs ─────────────────────────────────────────── */
 .tabs {
-  display: flex; gap: 4px;
-  padding: 8px 12px 0;
-  border-bottom: 1px solid var(--border);
+  display: flex; gap: 2px; margin: 12px 16px 0; padding: 3px;
+  background: var(--panel); border-radius: var(--radius);
 }
 .tab {
-  flex: 1; padding: 9px 6px 11px;
-  text-align: center; cursor: pointer;
-  font-size: 11px; font-weight: 600; color: var(--text-mute);
-  border-bottom: 2px solid transparent;
-  transition: color 0.15s, border-color 0.15s; user-select: none; white-space: nowrap;
+  flex: 1; padding: 6px 0; border: 0; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--ink-2); font: 600 12px var(--body);
 }
-.tab:hover { color: var(--text-dim); }
-.tab.active { color: var(--accent-hi); border-bottom-color: var(--accent); }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(27,36,48,.12); }
 
-/* Panels */
-.panel { display: none; padding: 13px 14px 16px; max-height: 452px; overflow-y: auto; }
+/* ── Panels & groups ──────────────────────────────── */
+.panel { display: none; padding: 4px 16px 14px; max-height: 430px; overflow-y: auto; }
 .panel.active { display: block; }
-.panel::-webkit-scrollbar { width: 8px; }
-.panel::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 8px; }
+.panel::-webkit-scrollbar { width: 6px; }
+.panel::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; }
 
-/* Cards */
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px;
-  margin-bottom: 11px;
-  box-shadow: 0 1px 0 rgba(255,255,255,0.02) inset;
-}
-.card:last-child { margin-bottom: 0; }
-.card-title {
-  font-size: 10px; font-weight: 700; color: var(--accent-hi);
-  text-transform: uppercase; letter-spacing: 1.3px; margin-bottom: 12px;
-  display: flex; align-items: center; gap: 7px;
-}
-.card-title::before {
-  content: ''; width: 12px; height: 2px; border-radius: 2px; background: var(--grad);
-}
+.group { padding: 14px 0; }
+.group + .group { border-top: 1px solid var(--line); }
+.group h2 { font: 650 13px/1.3 var(--display); margin-bottom: 2px; }
+.group > .lede { font-size: 11.5px; color: var(--ink-3); margin-bottom: 10px; }
 
-/* Inputs */
+.field { margin-top: 10px; }
+.field:first-of-type { margin-top: 0; }
+.field label, .field .label {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 11.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 4px;
+}
+.field label small { font-weight: 400; color: var(--ink-3); }
+.row { display: flex; gap: 8px; }
+.row > .field { flex: 1; margin-top: 10px; }
+
 .inp {
-  width: 100%;
-  background: var(--surface-2);
-  border: 1.5px solid var(--border);
-  border-radius: 10px;
-  color: var(--text);
-  padding: 9px 12px;
-  font-size: 12.5px;
-  outline: none;
-  font-family: inherit;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  width: 100%; padding: 8px 10px;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px;
+  font: 13px var(--body); outline: none;
+  transition: border-color .12s, box-shadow .12s;
 }
-.inp:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(124,92,252,0.16);
-}
-.inp::placeholder { color: var(--text-mute); }
-
-textarea.inp { resize: none; height: 62px; line-height: 1.5; }
-textarea.inp.tall { height: 100px; }
-
-.field-label {
-  font-size: 11px; color: var(--text-dim); margin-bottom: 6px;
-  display: flex; justify-content: space-between; align-items: center;
-  font-weight: 500;
-}
-.badge {
-  font-size: 9.5px; padding: 2px 8px; border-radius: 20px;
-  background: rgba(124,92,252,0.12); border: 1px solid rgba(124,92,252,0.35);
-  color: var(--accent-hi); font-weight: 600;
-}
-
-/* Buttons */
-.btn-row { display: flex; gap: 8px; margin-top: 12px; }
-.btn {
-  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 10px 14px; border-radius: 11px; font-size: 12px; font-weight: 700;
-  cursor: pointer; font-family: inherit; transition: transform 0.12s, box-shadow 0.15s, border-color 0.15s; border: none;
-}
-.btn-primary {
-  background: var(--grad); color: #fff;
-  box-shadow: 0 4px 16px rgba(124,92,252,0.35);
-}
-.btn-primary:hover { box-shadow: 0 6px 22px rgba(124,92,252,0.5); transform: translateY(-1px); }
-.btn-primary:active { transform: translateY(0) scale(0.99); }
-.btn-secondary { background: var(--surface-3); border: 1px solid var(--border); color: var(--text-dim); }
-.btn-secondary:hover { border-color: var(--accent); color: var(--accent-hi); }
-.btn:disabled { opacity: 0.5; cursor: default; transform: none !important; }
-
-/* Toggle */
-.toggle-row { display: flex; align-items: center; justify-content: space-between; }
-.toggle-label { font-size: 13px; color: var(--text); font-weight: 500; }
-.toggle-sub { font-size: 11px; color: var(--text-mute); margin-top: 2px; }
-.switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
-.switch input { opacity: 0; width: 0; height: 0; }
-.slider {
-  position: absolute; inset: 0; background: var(--surface-3); border-radius: 22px;
-  cursor: pointer; transition: 0.2s; border: 1px solid var(--border);
-}
-.slider:before {
-  content: ''; position: absolute;
-  width: 16px; height: 16px; left: 2px; top: 2px;
-  background: var(--text-mute); border-radius: 50%; transition: 0.2s;
-}
-input:checked + .slider { background: rgba(124,92,252,0.22); border-color: var(--accent); }
-input:checked + .slider:before { background: var(--grad); transform: translateX(18px); }
-
-/* Key row */
-.key-row { position: relative; margin-bottom: 8px; }
-.key-row:last-of-type { margin-bottom: 0; }
-.eye-btn {
-  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-  background: none; border: none; color: var(--text-mute); cursor: pointer; font-size: 13px; padding: 2px;
-}
-.eye-btn:hover { color: var(--accent-hi); }
-.key-row .inp { padding-right: 34px; }
-
+.inp:focus { border-color: var(--teal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 18%, transparent); }
+.inp::placeholder { color: var(--ink-3); }
+textarea.inp { resize: vertical; min-height: 58px; line-height: 1.45; }
+textarea.tall { min-height: 88px; }
 select.inp {
-  cursor: pointer; appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238F73FF'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 12px center; padding-right: 30px;
+  appearance: none; cursor: pointer; padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237A8494' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center;
 }
 
-.temp-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-.temp-row input[type=range] { flex: 1; accent-color: var(--accent); cursor: pointer; }
-.temp-val { font-size: 13px; font-weight: 700; color: var(--accent-hi); min-width: 28px; text-align: right; }
-
-/* Provider pills */
-.pill-row { display: flex; gap: 8px; margin-bottom: 4px; }
-.pill {
-  flex: 1; text-align: center; padding: 9px 6px; border-radius: 10px;
-  border: 1.5px solid var(--border); font-size: 11.5px; font-weight: 600; color: var(--text-dim);
-  cursor: pointer; transition: all 0.15s; background: var(--surface-2);
+.key { position: relative; }
+.key .inp { padding-right: 52px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.key button {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; color: var(--ink-3); cursor: pointer; font: 600 11px var(--body); padding: 4px;
 }
-.pill.active { border-color: var(--accent); color: var(--accent-hi); background: rgba(124,92,252,0.12); }
+.key button:hover { color: var(--teal); }
 
-.hint { font-size: 10.5px; color: var(--text-mute); line-height: 1.55; }
-.hint a { color: var(--accent-hi); text-decoration: none; }
-.hint a:hover { text-decoration: underline; }
-code { background: var(--surface-3); padding: 1px 5px; border-radius: 5px; font-size: 10.5px; color: var(--accent-2); }
+details.more { margin-top: 10px; }
+details.more summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--teal); list-style: none; }
+details.more summary::-webkit-details-marker { display: none; }
+details.more summary::before { content: '+ '; }
+details.more[open] summary::before { content: '– '; }
 
-/* Footer */
+/* ── Buttons ──────────────────────────────────────── */
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+.btn {
+  flex: 1; padding: 9px 12px; border-radius: 8px; cursor: pointer;
+  font: 600 12.5px var(--body); text-align: center; text-decoration: none;
+  border: 1px solid transparent; transition: background .12s, border-color .12s;
+}
+.btn-primary { background: var(--ink); color: var(--paper); }
+.btn-primary:hover { background: var(--teal-hi); }
+.btn-ghost { background: var(--paper); color: var(--ink); border-color: var(--line); flex: 0 0 auto; }
+.btn-ghost:hover { border-color: var(--ink-3); }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn-block { display: block; width: 100%; margin-top: 12px; }
+
+/* ── Switch ───────────────────────────────────────── */
+.switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; }
+.switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 20px; background: var(--line); transition: background .15s;
+}
+.switch span::after {
+  content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--paper); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s;
+}
+.switch input:checked + span { background: var(--teal); }
+.switch input:checked + span::after { transform: translateX(16px); }
+.switch input:focus-visible + span { outline: 2px solid var(--mark); outline-offset: 2px; }
+
+.toggle { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.toggle + .toggle { margin-top: 12px; }
+.toggle strong { display: block; font-size: 12.5px; font-weight: 600; }
+.toggle p { font-size: 11.5px; color: var(--ink-3); }
+
+/* ── Segmented choice ─────────────────────────────── */
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button {
+  flex: 1; padding: 7px 4px; border: 0; background: var(--paper); color: var(--ink-2);
+  font: 600 12px var(--body); cursor: pointer;
+}
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+.slider-row { display: flex; align-items: center; gap: 10px; }
+.slider-row input { flex: 1; accent-color: var(--teal); }
+.slider-row output { font: 650 13px var(--display); min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.hint { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
+.hint a, .lede a { color: var(--teal); }
+.status { font-size: 12px; margin-top: 8px; min-height: 1em; }
+.status.err { color: var(--bad); }
+.status.ok { color: var(--ok); }
+
+/* ── Footer & toast ───────────────────────────────── */
 .footer {
-  padding: 11px 16px; border-top: 1px solid var(--border);
   display: flex; justify-content: space-between; align-items: center;
-  font-size: 11px; color: var(--text-mute);
+  padding: 10px 16px; border-top: 1px solid var(--line);
+  font-size: 11px; color: var(--ink-3);
 }
-.footer a { color: var(--text-dim); text-decoration: none; transition: color 0.15s; }
-.footer a:hover { color: var(--accent-hi); }
+.footer a { color: var(--ink-2); text-decoration: none; }
+.footer a:hover { color: var(--teal); }
 
-/* Toast */
 .toast {
-  position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%);
-  background: var(--surface-3); border: 1px solid var(--accent); color: var(--accent-hi);
-  border-radius: 20px; padding: 8px 18px; font-size: 12px; font-weight: 600;
-  opacity: 0; transition: opacity 0.18s; pointer-events: none; white-space: nowrap; z-index: 1000;
-  box-shadow: 0 6px 22px rgba(124,92,252,0.3);
+  position: fixed; left: 16px; right: 16px; bottom: 46px;
+  padding: 9px 12px; border-radius: 8px; background: var(--ink); color: var(--paper);
+  font-size: 12px; font-weight: 600; opacity: 0; transform: translateY(6px);
+  transition: opacity .15s, transform .15s; pointer-events: none;
+  border-left: 4px solid var(--mark);
 }
-.toast.show { opacity: 1; }
-.toast.err { background: rgba(255,92,124,0.12); border-color: var(--danger); color: var(--danger); box-shadow: 0 6px 22px rgba(255,92,124,0.25); }
+.toast.show { opacity: 1; transform: none; }
+.toast.err { border-left-color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 
-<div class="header">
-  <div class="logo">✦</div>
-  <div class="header-info">
-    <div class="header-title">Brainbox Gig AI</div>
-    <div class="header-sub">Claude + Groq · Brainbox Ecom Lab</div>
+<header class="header">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="14" height="14" rx="3" stroke="#F5C518" stroke-width="1.8"/><rect x="6" y="6" width="6" height="6" rx="1.2" fill="#fff"/></svg>
   </div>
-  <div class="status-pill"><span class="status-dot"></span>Active</div>
-</div>
-
-<div class="tabs">
-  <div class="tab active" data-tab="kw">Keywords</div>
-  <div class="tab" data-tab="ai">AI Provider</div>
-  <div class="tab" data-tab="cv">CV</div>
-</div>
-
-<!-- Keywords -->
-<div class="panel active" id="tab-kw">
-  <div class="card">
-    <div class="card-title">Your Profile</div>
-    <div class="field-label"><span>Full Name</span><span class="badge">for bio</span></div>
-    <input type="text" class="inp" id="fai-name" placeholder="e.g. Hamza Adewale" style="margin-bottom:10px">
-    <div class="field-label"><span>Years of Experience</span></div>
-    <input type="number" class="inp" id="fai-years" placeholder="e.g. 5" min="1" max="50" style="margin-bottom:10px;width:110px">
-    <div class="field-label"><span>Country</span><span class="badge">optional</span></div>
-    <input type="text" class="inp" id="fai-country" placeholder="e.g. Nigeria">
+  <div class="brand">
+    <h1>Brainbox Gig AI</h1>
+    <p>Fiverr gig &amp; profile copilot</p>
   </div>
+  <label class="switch" title="Show AI buttons on Fiverr">
+    <input type="checkbox" id="faiEnabled" checked aria-label="Show AI buttons on Fiverr">
+    <span></span>
+  </label>
+</header>
 
-  <div class="card">
-    <div class="card-title">Profile Niche</div>
-    <div class="field-label"><span>Used for bio, work exp &amp; skills</span><span class="badge">profile page</span></div>
-    <textarea class="inp" id="fai-kw" placeholder="e.g. shopify store setup, ecommerce automation"></textarea>
-    <p class="hint" style="margin-top:7px">For gig pages, each gig has its own niche field injected directly on the editor — no need to update this per gig.</p>
-  </div>
+<dl class="ready" aria-label="Setup status">
+  <div><dt>AI keys</dt><dd id="rdKeys"><span class="dot"></span><span>None</span></dd></div>
+  <div><dt>Research</dt><dd id="rdResearch"><span class="dot"></span><span>Off</span></dd></div>
+  <div><dt>Today</dt><dd class="runs" id="rdRuns"><b>0</b>runs</dd></div>
+</dl>
 
-  <div class="btn-row" style="margin-top:0">
-    <button class="btn btn-primary" id="saveKw">◆ Save Profile</button>
-  </div>
+<nav class="tabs" role="tablist">
+  <button class="tab" role="tab" aria-selected="true" data-tab="kw">Profile</button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="ai">AI</button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="cv">CV</button>
+</nav>
 
-  <div class="card" style="margin-top:11px;">
-    <div class="card-title">Extension</div>
-    <div class="toggle-row">
-      <div>
-        <div class="toggle-label">Enable on Fiverr</div>
-        <div class="toggle-sub">Show AI buttons on gig creation pages</div>
+<!-- Profile -->
+<section class="panel active" id="tab-kw" role="tabpanel">
+  <div class="group">
+    <h2>About you</h2>
+    <p class="lede">Used in your bio, work experience and CV.</p>
+    <div class="field">
+      <label for="fai-name">Full name</label>
+      <input type="text" class="inp" id="fai-name" placeholder="e.g. Hamza Adewale" autocomplete="name">
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="fai-years">Years of experience</label>
+        <input type="number" class="inp" id="fai-years" placeholder="5" min="1" max="50">
       </div>
-      <label class="switch">
-        <input type="checkbox" id="faiEnabled" checked>
-        <span class="slider"></span>
-      </label>
-    </div>
-    <div class="toggle-row" style="margin-top:14px">
-      <div>
-        <div class="toggle-label">Live Market Research</div>
-        <div class="toggle-sub">Before generating, check what's actually ranking on Fiverr for this niche — real prices, tags &amp; title patterns from top results — so pricing and copy aren't the same for every gig</div>
+      <div class="field">
+        <label for="fai-country">Country <small>optional</small></label>
+        <input type="text" class="inp" id="fai-country" placeholder="Nigeria" autocomplete="country-name">
       </div>
-      <label class="switch">
-        <input type="checkbox" id="faiResearch" checked>
-        <span class="slider"></span>
-      </label>
+    </div>
+    <div class="field">
+      <label for="fai-kw">Profile niche</label>
+      <textarea class="inp" id="fai-kw" placeholder="e.g. shopify store setup, ecommerce automation"></textarea>
+    </div>
+    <p class="hint">Each gig gets its own niche box right inside the gig editor, so you only set this once for your profile.</p>
+    <div class="actions">
+      <button class="btn btn-primary" id="saveKw">Save profile</button>
     </div>
   </div>
 
-  <a href="https://www.fiverr.com/users/me/manage_gigs" target="_blank"
-     class="btn btn-primary" style="display:flex;margin-top:11px;text-decoration:none;">
-    Open Fiverr Gig Editor →
-  </a>
-</div>
-
-<!-- AI Provider -->
-<div class="panel" id="tab-ai">
-  <div class="card">
-    <div class="card-title">Provider Priority</div>
-    <p class="hint" style="margin-bottom:10px">Which one to try first for gig text. It automatically falls back to the other if a key is missing, rate-limited, or fails.</p>
-    <div class="pill-row">
-      <div class="pill" data-provider="claude">Claude first</div>
-      <div class="pill" data-provider="groq">Groq first (free)</div>
+  <div class="group">
+    <h2>How it fills Fiverr</h2>
+    <div class="toggle" style="margin-top:8px">
+      <div>
+        <strong>Live market research</strong>
+        <p>Checks what's ranking on Fiverr for your niche — real prices, tags and title patterns — before writing.</p>
+      </div>
+      <label class="switch"><input type="checkbox" id="faiResearch" checked aria-label="Live market research"><span></span></label>
+    </div>
+    <div class="toggle">
+      <div>
+        <strong>Web insights</strong>
+        <p>Adds a short Claude web search on current buyer demand. Cached 6 hours per niche, about 1–3 searches each time.</p>
+      </div>
+      <label class="switch"><input type="checkbox" id="faiWebResearch" checked aria-label="Web insights"><span></span></label>
+    </div>
+    <div class="field" style="margin-top:14px">
+      <span class="label">Typing speed</span>
+      <div class="seg" role="group" aria-label="Typing speed">
+        <button type="button" data-speed="natural" aria-pressed="true">Natural</button>
+        <button type="button" data-speed="fast" aria-pressed="false">Fast</button>
+      </div>
+      <p class="hint" id="speedHint">Types at a human pace with the odd corrected typo.</p>
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-title">Claude (Anthropic) Keys</div>
-    <p class="hint" style="margin-bottom:12px">Best quality for gig text. <a href="https://platform.claude.com/settings/keys" target="_blank">Get a key →</a></p>
+  <a href="https://www.fiverr.com/users/me/manage_gigs" target="_blank" class="btn btn-primary btn-block">Open my gigs on Fiverr</a>
+</section>
 
-    <div class="field-label"><span>Key 1</span></div>
-    <div class="key-row">
-      <input type="password" class="inp" id="ck1" placeholder="sk-ant-...">
-      <button class="eye-btn" data-t="ck1">◉</button>
-    </div>
-    <div class="field-label" style="margin-top:9px"><span>Key 2</span><span class="badge">optional backup</span></div>
-    <div class="key-row">
-      <input type="password" class="inp" id="ck2" placeholder="sk-ant-...">
-      <button class="eye-btn" data-t="ck2">◉</button>
-    </div>
-
-    <div class="field-label" style="margin-top:10px"><span>Model</span></div>
-    <select class="inp" id="claudeModelSelect">
-      <option value="claude-sonnet-5">Claude Sonnet 5 — Recommended</option>
-      <option value="claude-opus-4-8">Claude Opus 4.8 — Most capable</option>
-      <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 — Fastest / cheapest</option>
-    </select>
-
-    <div class="btn-row">
-      <button class="btn btn-primary" id="saveClaude">◆ Save</button>
-      <button class="btn btn-secondary" id="testClaude">▸ Test</button>
+<!-- AI -->
+<section class="panel" id="tab-ai" role="tabpanel">
+  <div class="group">
+    <h2>Try first</h2>
+    <p class="lede">If it's missing a key, rate-limited or down, the other one takes over.</p>
+    <div class="seg" role="group" aria-label="Provider to try first">
+      <button type="button" data-provider="claude" aria-pressed="true">Claude</button>
+      <button type="button" data-provider="groq" aria-pressed="false">Groq (free)</button>
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-title">Groq Keys (Free)</div>
-    <p class="hint" style="margin-bottom:12px">Free tier, fast, good fallback. <a href="https://console.groq.com" target="_blank">Get free key →</a></p>
-
-    <div class="field-label"><span>Key 1</span></div>
-    <div class="key-row">
-      <input type="password" class="inp" id="gk1" placeholder="gsk_...">
-      <button class="eye-btn" data-t="gk1">◉</button>
+  <div class="group">
+    <h2>Claude</h2>
+    <p class="lede">Best writing quality. Needed for web insights. <a href="https://platform.claude.com/settings/keys" target="_blank">Get a key</a></p>
+    <div class="field">
+      <label for="ck1">API key</label>
+      <div class="key"><input type="password" class="inp" id="ck1" placeholder="sk-ant-…" autocomplete="off"><button type="button" data-t="ck1">Show</button></div>
     </div>
-    <div class="field-label" style="margin-top:9px"><span>Key 2</span><span class="badge">optional</span></div>
-    <div class="key-row">
-      <input type="password" class="inp" id="gk2" placeholder="gsk_...">
-      <button class="eye-btn" data-t="gk2">◉</button>
+    <details class="more">
+      <summary>Backup key</summary>
+      <div class="field" style="margin-top:8px">
+        <div class="key"><input type="password" class="inp" id="ck2" placeholder="sk-ant-…" autocomplete="off" aria-label="Claude backup key"><button type="button" data-t="ck2">Show</button></div>
+      </div>
+    </details>
+    <div class="field" style="margin-top:10px">
+      <label for="claudeModelSelect">Model</label>
+      <select class="inp" id="claudeModelSelect"></select>
     </div>
-    <div class="field-label" style="margin-top:9px"><span>Key 3</span><span class="badge">optional</span></div>
-    <div class="key-row">
-      <input type="password" class="inp" id="gk3" placeholder="gsk_...">
-      <button class="eye-btn" data-t="gk3">◉</button>
-    </div>
-
-    <div class="field-label" style="margin-top:10px"><span>Model</span></div>
-    <select class="inp" id="groqModelSelect">
-      <option value="openai/gpt-oss-120b">GPT-OSS 120B — Recommended</option>
-      <option value="openai/gpt-oss-20b">GPT-OSS 20B — Fastest</option>
-      <option value="qwen/qwen3.6-27b">Qwen 3.6 27B — Preview, multimodal</option>
-    </select>
-    <p class="hint" style="margin-top:6px">Groq retired Llama 3.3 70B in August 2026. If you had it selected, it's been auto-switched to GPT-OSS 120B — Groq's own recommended replacement.</p>
-    <p class="hint" style="margin-top:6px">Free-tier note: GPT-OSS 120B's per-minute token limit is lower than the old model's (though its daily limit is higher) — clicking several Generate buttons back-to-back can hit it. If that happens, fill Key 2/3 above with separate free Groq accounts; this extension automatically rotates between them and falls back to Claude if all three are exhausted.</p>
-
-    <div class="btn-row">
-      <button class="btn btn-primary" id="saveGroq">◆ Save</button>
-      <button class="btn btn-secondary" id="testGroq">▸ Test</button>
+    <div class="actions">
+      <button class="btn btn-primary" id="saveClaude">Save Claude</button>
+      <button class="btn btn-ghost" id="testClaude">Test</button>
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-title">Creativity</div>
-    <p class="hint" style="margin-bottom:8px">Lower = focused &nbsp;·&nbsp; Higher = creative. Sent as a literal <code>temperature</code> to Groq. Claude Sonnet 5 / Opus 4.7+ reject a raw temperature (a hard 400), so for Claude it is translated into a plain-English instruction added to the prompt — same intent, no request failure.</p>
-    <div class="temp-row">
-      <input type="range" id="tempRange" min="0" max="10" value="7" step="1">
-      <span class="temp-val" id="tempVal">0.7</span>
+  <div class="group">
+    <h2>Groq</h2>
+    <p class="lede">Free and fast. Good as a fallback. <a href="https://console.groq.com/keys" target="_blank">Get a free key</a></p>
+    <div class="field">
+      <label for="gk1">API key</label>
+      <div class="key"><input type="password" class="inp" id="gk1" placeholder="gsk_…" autocomplete="off"><button type="button" data-t="gk1">Show</button></div>
     </div>
-    <button class="btn btn-primary" style="margin-top:12px;width:100%" id="saveTemp">◆ Save</button>
+    <details class="more">
+      <summary>Backup keys</summary>
+      <p class="hint">The free tier allows about 8,000 tokens a minute. Keys from separate Groq accounts are rotated when one hits its limit.</p>
+      <div class="field" style="margin-top:8px">
+        <div class="key"><input type="password" class="inp" id="gk2" placeholder="gsk_…" autocomplete="off" aria-label="Groq backup key 1"><button type="button" data-t="gk2">Show</button></div>
+      </div>
+      <div class="field" style="margin-top:8px">
+        <div class="key"><input type="password" class="inp" id="gk3" placeholder="gsk_…" autocomplete="off" aria-label="Groq backup key 2"><button type="button" data-t="gk3">Show</button></div>
+      </div>
+    </details>
+    <div class="field" style="margin-top:10px">
+      <label for="groqModelSelect">Model</label>
+      <select class="inp" id="groqModelSelect"></select>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" id="saveGroq">Save Groq</button>
+      <button class="btn btn-ghost" id="testGroq">Test</button>
+    </div>
   </div>
-</div>
+
+  <div class="group">
+    <h2>Creativity</h2>
+    <p class="lede">Lower keeps wording plain and consistent; higher varies it more between runs.</p>
+    <div class="slider-row">
+      <input type="range" id="tempRange" min="0" max="10" value="7" step="1" aria-label="Creativity">
+      <output id="tempVal">0.7</output>
+    </div>
+    <button class="btn btn-primary btn-block" id="saveTemp">Save creativity</button>
+  </div>
+
+  <div class="group">
+    <h2>Today's usage</h2>
+    <p class="lede" id="usageDetail">No requests yet today.</p>
+  </div>
+</section>
 
 <!-- CV -->
-<div class="panel" id="tab-cv">
-  <div class="card">
-    <div class="card-title">Generate a CV / Resume</div>
-    <p class="hint" style="margin-bottom:12px">Writes a full, professional CV from a few real details — same layout style as a polished multi-service freelancer resume — then opens it in a new tab where you can save it as a PDF. Won't invent certifications or education you don't give it.</p>
-
-    <div class="field-label"><span>Full name</span></div>
-    <input type="text" class="inp" id="cv-name" placeholder="e.g. Alex Morgan">
-
-    <div class="field-label" style="margin-top:10px"><span>Title / role</span></div>
-    <input type="text" class="inp" id="cv-title" placeholder="e.g. Shopify Store Design Expert">
-
-    <div class="field-label" style="margin-top:10px"><span>Core skills &amp; services</span></div>
-    <textarea class="inp tall" id="cv-skills" placeholder="e.g. Shopify store design, theme customization, SEO setup, page speed optimization, product listing, bug fixing"></textarea>
-
-    <div class="field-label" style="margin-top:10px"><span>Years of experience</span></div>
-    <input type="text" class="inp" id="cv-years" placeholder="e.g. 3">
-
-    <div class="field-label" style="margin-top:10px"><span>Real certifications / education (optional)</span></div>
-    <textarea class="inp" id="cv-creds" placeholder="Leave blank to show &quot;Available upon request,&quot; like the reference format — only fill this in with things you actually hold."></textarea>
-
-    <div class="field-label" style="margin-top:10px"><span>Anything else to include (optional)</span></div>
-    <textarea class="inp" id="cv-notes" placeholder="Languages, availability, standout past projects, etc."></textarea>
-
-    <div class="btn-row">
-      <button class="btn btn-primary" id="generateCv" style="width:100%">◆ Generate CV</button>
+<section class="panel" id="tab-cv" role="tabpanel">
+  <div class="group">
+    <h2>Make a CV</h2>
+    <p class="lede">Writes a full freelance CV from your details and opens it ready to save as PDF. It won't invent certifications or education.</p>
+    <div class="field">
+      <label for="cv-name">Full name</label>
+      <input type="text" class="inp" id="cv-name" placeholder="e.g. Alex Morgan">
     </div>
-    <p class="hint" id="cvStatus" style="margin-top:8px"></p>
+    <div class="field">
+      <label for="cv-title">Title or role</label>
+      <input type="text" class="inp" id="cv-title" placeholder="e.g. Shopify Store Designer">
+    </div>
+    <div class="field">
+      <label for="cv-skills">Skills and services</label>
+      <textarea class="inp tall" id="cv-skills" placeholder="e.g. Shopify store design, theme customization, SEO setup, page speed, product listing"></textarea>
+    </div>
+    <div class="field">
+      <label for="cv-years">Years of experience</label>
+      <input type="text" class="inp" id="cv-years" placeholder="e.g. 3">
+    </div>
+    <div class="field">
+      <label for="cv-creds">Certifications or education <small>optional</small></label>
+      <textarea class="inp" id="cv-creds" placeholder="Only what you actually hold. Leave blank to show “Available upon request”."></textarea>
+    </div>
+    <div class="field">
+      <label for="cv-notes">Anything else <small>optional</small></label>
+      <textarea class="inp" id="cv-notes" placeholder="Languages, availability, standout projects…"></textarea>
+    </div>
+    <button class="btn btn-primary btn-block" id="generateCv">Generate CV</button>
+    <p class="status" id="cvStatus" role="status"></p>
   </div>
-</div>
+</section>
 
-<div class="footer">
-  <span>Brainbox Ecom Lab</span>
+<footer class="footer">
+  <span id="version">Brainbox Ecom Lab</span>
   <a href="https://brainboxecomlab.com" target="_blank">brainboxecomlab.com</a>
-</div>
+</footer>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="models.js"></script>
+<script src="schemas.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

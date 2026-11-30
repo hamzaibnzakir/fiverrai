@@ -1,188 +1,234 @@
-// Tabs
+// Brainbox Gig AI — popup. Model lists come from models.js and JSON
+// schemas from schemas.js, so nothing here can drift out of date on its own.
+
+const $ = id => document.getElementById(id);
+
+document.getElementById('version').textContent = `Brainbox Ecom Lab · v${chrome.runtime.getManifest().version}`;
+
+// ── Tabs ────────────────────────────────────────────────────────────────
+
 document.querySelectorAll('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab, .panel').forEach(el => el.classList.remove('active'));
-    tab.classList.add('active');
-    document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+    document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab.dataset.tab));
   });
 });
 
-// Toast
+// ── Toast ───────────────────────────────────────────────────────────────
+
+let toastTimer;
 function toast(msg, err = false) {
-  const el = document.getElementById('toast');
+  const el = $('toast');
   el.textContent = msg;
   el.classList.toggle('err', err);
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2200);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
-// Eye toggle (works for every key field, keyed by data-t -> input id)
-document.querySelectorAll('.eye-btn').forEach(btn => {
+// ── Key show/hide ───────────────────────────────────────────────────────
+
+document.querySelectorAll('.key button').forEach(btn => {
   btn.addEventListener('click', () => {
-    const inp = document.getElementById(btn.dataset.t);
-    inp.type = inp.type === 'password' ? 'text' : 'password';
-    btn.textContent = inp.type === 'password' ? '◉' : '○';
+    const inp = $(btn.dataset.t);
+    const hidden = inp.type === 'password';
+    inp.type = hidden ? 'text' : 'password';
+    btn.textContent = hidden ? 'Hide' : 'Show';
   });
 });
 
-// Rotating placeholder examples across different gig categories
-const KW_PLACEHOLDERS = [
-  "shopify store setup, ecommerce automation, dropshipping",
-  "wordpress website, landing page, responsive design",
-  "python bot, automation, web scraping, api integration",
-  "video editing, youtube shorts, reels, motion graphics",
-  "seo articles, blog writing, copywriting, content creation",
-  "ai chatbot, discord bot, telegram bot",
-  "shopify theme customization, product listing",
-  "voiceover, podcast editing, audio cleanup",
-  "photoshop editing, photo retouching, background removal",
-  "mobile app, react native, flutter, ios android",
-];
-(function rotatePlaceholder() {
-  const ta = document.getElementById('fai-kw');
-  if (ta.value) return;
-  let i = 0;
-  ta.placeholder = KW_PLACEHOLDERS[0];
-  setInterval(() => {
-    if (ta.value) return;
-    i = (i + 1) % KW_PLACEHOLDERS.length;
-    ta.placeholder = KW_PLACEHOLDERS[i];
-  }, 2800);
-})();
+// ── Model dropdowns (from models.js) ────────────────────────────────────
+
+function fillModels(selectId, provider) {
+  const sel = $(selectId);
+  sel.textContent = '';
+  for (const m of FAI_MODELS[provider].options) {
+    const opt = document.createElement('option');
+    opt.value = m.id;
+    opt.textContent = `${m.label} — ${m.note}`;
+    sel.appendChild(opt);
+  }
+  sel.value = FAI_MODELS[provider].default;
+}
+fillModels('claudeModelSelect', 'claude');
+fillModels('groqModelSelect', 'groq');
+
+// ── Segmented controls ──────────────────────────────────────────────────
+
+function setPressed(selector, attr, value) {
+  document.querySelectorAll(selector).forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === value)));
+}
+
+const SPEED_HINTS = {
+  natural: 'Types at a human pace with the odd corrected typo.',
+  fast: 'Fills fields almost instantly. Best when you just want it done.',
+};
+function setSpeed(v) {
+  setPressed('[data-speed]', 'speed', v);
+  $('speedHint').textContent = SPEED_HINTS[v];
+}
+document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => {
+  setSpeed(b.dataset.speed);
+  chrome.storage.local.set({ faiTypingSpeed: b.dataset.speed });
+}));
+
+document.querySelectorAll('[data-provider]').forEach(b => b.addEventListener('click', () => {
+  setPressed('[data-provider]', 'provider', b.dataset.provider);
+  chrome.storage.sync.set({ provider: b.dataset.provider }, () => {
+    toast(`${b.dataset.provider === 'groq' ? 'Groq' : 'Claude'} will be tried first`);
+  });
+}));
+
+// ── Readiness strip + usage ─────────────────────────────────────────────
+
+function setReady(id, state, text) {
+  const dd = $(id);
+  dd.querySelector('.dot').className = 'dot' + (state ? ' ' + state : '');
+  dd.querySelector('span:last-child').textContent = text;
+}
+
+async function refreshStatus() {
+  const sync = await chrome.storage.sync.get(['anthropicKeys', 'groqKeys']);
+  const local = await chrome.storage.local.get(['faiResearch', 'faiWebResearch']);
+  const c = (sync.anthropicKeys || []).filter(Boolean).length;
+  const g = (sync.groqKeys || []).filter(Boolean).length;
+  const keysText = c && g ? 'Claude + Groq' : c ? 'Claude' : g ? 'Groq' : 'None';
+  setReady('rdKeys', c || g ? 'ok' : 'warn', keysText);
+
+  const research = local.faiResearch !== false;
+  const web = local.faiWebResearch !== false && c > 0;
+  setReady('rdResearch', research ? 'ok' : '', research ? (web ? 'Fiverr + web' : 'Fiverr') : 'Off');
+
+  const usage = await chrome.runtime.sendMessage({ type: 'GET_USAGE' }).catch(() => null);
+  const runs = usage?.requests || 0;
+  $('rdRuns').innerHTML = '';
+  const b = document.createElement('b');
+  b.textContent = runs;
+  $('rdRuns').append(b, `run${runs === 1 ? '' : 's'}`);
+
+  if (usage && runs) {
+    const tok = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+    const parts = [`${runs} request${runs === 1 ? '' : 's'}`, `${tok(usage.inTok)} tokens in, ${tok(usage.outTok)} out`];
+    if (usage.searches) parts.push(`${usage.searches} web search${usage.searches === 1 ? '' : 'es'}`);
+    const by = Object.entries(usage.byProvider || {}).map(([p, n]) => `${p === 'claude' ? 'Claude' : 'Groq'} ${n}`).join(', ');
+    $('usageDetail').textContent = `${parts.join(' · ')}. ${by ? `Served by ${by}.` : ''} Counted on this device only.`;
+  }
+}
 
 // ── Load saved values ───────────────────────────────────────────────────
 
-chrome.storage.local.get(['faiKeywords', 'faiEnabled', 'faiResearch', 'faiName', 'faiYears', 'faiCountry'], (d) => {
-  if (d.faiKeywords) document.getElementById('fai-kw').value = d.faiKeywords;
-  if (d.faiName)    document.getElementById('fai-name').value = d.faiName;
-  if (d.faiYears)   document.getElementById('fai-years').value = d.faiYears;
-  if (d.faiCountry) document.getElementById('fai-country').value = d.faiCountry;
-  document.getElementById('faiEnabled').checked = d.faiEnabled !== false;
-  document.getElementById('faiResearch').checked = d.faiResearch !== false;
+const KW_PLACEHOLDERS = [
+  'shopify store setup, ecommerce automation, dropshipping',
+  'wordpress website, landing page, responsive design',
+  'python bot, automation, web scraping, api integration',
+  'video editing, youtube shorts, reels, motion graphics',
+  'seo articles, blog writing, copywriting',
+  'mobile app, react native, flutter',
+];
+
+chrome.storage.local.get(['faiKeywords', 'faiEnabled', 'faiResearch', 'faiWebResearch', 'faiTypingSpeed', 'faiName', 'faiYears', 'faiCountry'], (d) => {
+  if (d.faiKeywords) $('fai-kw').value = d.faiKeywords;
+  else $('fai-kw').placeholder = 'e.g. ' + KW_PLACEHOLDERS[Math.floor(Math.random() * KW_PLACEHOLDERS.length)];
+  if (d.faiName) $('fai-name').value = d.faiName;
+  if (d.faiYears) $('fai-years').value = d.faiYears;
+  if (d.faiCountry) $('fai-country').value = d.faiCountry;
+  $('faiEnabled').checked = d.faiEnabled !== false;
+  $('faiResearch').checked = d.faiResearch !== false;
+  $('faiWebResearch').checked = d.faiWebResearch !== false;
+  setSpeed(d.faiTypingSpeed || 'natural');
 });
 
-chrome.storage.sync.get([
-  'anthropicKeys', 'groqKeys',
-  'provider', 'model', 'groqModel', 'temperature'
-], (s) => {
-  const ck = s.anthropicKeys || [];
-  ['ck1', 'ck2'].forEach((id, i) => { if (ck[i]) document.getElementById(id).value = ck[i]; });
+chrome.storage.sync.get(['anthropicKeys', 'groqKeys', 'provider', 'model', 'groqModel', 'temperature'], (s) => {
+  (s.anthropicKeys || []).forEach((k, i) => { if (k && $(`ck${i + 1}`)) $(`ck${i + 1}`).value = k; });
+  (s.groqKeys || []).forEach((k, i) => { if (k && $(`gk${i + 1}`)) $(`gk${i + 1}`).value = k; });
+  if ((s.anthropicKeys || [])[1]) $('ck2').closest('details').open = true;
+  if ((s.groqKeys || []).slice(1).some(Boolean)) $('gk2').closest('details').open = true;
 
-  const gk = s.groqKeys || [];
-  ['gk1', 'gk2', 'gk3'].forEach((id, i) => { if (gk[i]) document.getElementById(id).value = gk[i]; });
+  setPressed('[data-provider]', 'provider', s.provider || 'claude');
 
-  setProvider(s.provider || 'claude');
-  if (s.model) document.getElementById('claudeModelSelect').value = s.model;
-  if (s.groqModel) {
-    const deprecated = { 'llama-3.3-70b-versatile': 'openai/gpt-oss-120b', 'llama-3.1-8b-instant': 'openai/gpt-oss-20b', 'qwen/qwen3-32b': 'openai/gpt-oss-120b', 'meta-llama/llama-4-scout-17b-16e-instruct': 'openai/gpt-oss-120b' };
-    const model = deprecated[s.groqModel] || s.groqModel;
-    document.getElementById('groqModelSelect').value = model;
-    if (deprecated[s.groqModel]) chrome.storage.sync.set({ groqModel: model }); // persist the fix so it sticks
-  }
+  const claude = faiResolveModel('claude', s.model);
+  const groq = faiResolveModel('groq', s.groqModel);
+  $('claudeModelSelect').value = claude;
+  $('groqModelSelect').value = groq;
+  const fixes = {};
+  if (s.model && claude !== s.model) fixes.model = claude;
+  if (s.groqModel && groq !== s.groqModel) fixes.groqModel = groq;
+  if (Object.keys(fixes).length) chrome.storage.sync.set(fixes);
 
   if (s.temperature !== undefined) {
-    const t = Math.round(s.temperature * 10);
-    document.getElementById('tempRange').value = t;
-    document.getElementById('tempVal').textContent = s.temperature.toFixed(1);
+    $('tempRange').value = Math.round(s.temperature * 10);
+    $('tempVal').textContent = s.temperature.toFixed(1);
   }
 });
 
-// ── Profile / keywords ──────────────────────────────────────────────────
+refreshStatus();
 
-document.getElementById('saveKw').addEventListener('click', () => {
-  const kw      = document.getElementById('fai-kw').value.trim();
-  const name    = document.getElementById('fai-name').value.trim();
-  const years   = document.getElementById('fai-years').value.trim();
-  const country = document.getElementById('fai-country').value.trim();
-  if (!kw) { toast('Enter at least one keyword', true); return; }
+// ── Profile ─────────────────────────────────────────────────────────────
+
+$('saveKw').addEventListener('click', () => {
+  const kw = $('fai-kw').value.trim();
+  if (!kw) { toast('Add your profile niche first', true); $('fai-kw').focus(); return; }
   const data = { faiKeywords: kw };
-  if (name)    data.faiName    = name;
-  if (years)   data.faiYears   = years;
-  if (country) data.faiCountry = country;
-  chrome.storage.local.set(data, () => toast('◆ Profile saved'));
+  for (const [id, key] of [['fai-name', 'faiName'], ['fai-years', 'faiYears'], ['fai-country', 'faiCountry']]) {
+    const v = $(id).value.trim();
+    if (v) data[key] = v;
+  }
+  chrome.storage.local.set(data, () => toast('Profile saved'));
 });
 
-document.getElementById('faiEnabled').addEventListener('change', function () {
-  chrome.storage.local.set({ faiEnabled: this.checked });
-});
-
-document.getElementById('faiResearch').addEventListener('change', function () {
-  chrome.storage.local.set({ faiResearch: this.checked });
-});
-
-// ── Provider priority pills ─────────────────────────────────────────────
-
-function setProvider(p) {
-  document.querySelectorAll('.pill').forEach(el => el.classList.toggle('active', el.dataset.provider === p));
+for (const [id, key] of [['faiEnabled', 'faiEnabled'], ['faiResearch', 'faiResearch'], ['faiWebResearch', 'faiWebResearch']]) {
+  $(id).addEventListener('change', function () {
+    chrome.storage.local.set({ [key]: this.checked }, refreshStatus);
+  });
 }
-document.querySelectorAll('.pill').forEach(el => {
-  el.addEventListener('click', () => {
-    setProvider(el.dataset.provider);
-    chrome.storage.sync.set({ provider: el.dataset.provider }, () => toast('◆ Provider order saved'));
+
+// ── Keys ────────────────────────────────────────────────────────────────
+
+const readKeys = ids => ids.map(id => $(id).value.trim()).filter(Boolean);
+
+$('saveClaude').addEventListener('click', () => {
+  const keys = readKeys(['ck1', 'ck2']);
+  chrome.storage.sync.set({ anthropicKeys: keys, model: $('claudeModelSelect').value }, () => {
+    toast(keys.length ? 'Claude saved' : 'Claude keys removed');
+    refreshStatus();
   });
 });
 
-// ── Claude keys ──────────────────────────────────────────────────────────
-
-document.getElementById('saveClaude').addEventListener('click', () => {
-  const keys = ['ck1', 'ck2'].map(id => document.getElementById(id).value.trim()).filter(Boolean);
-  const model = document.getElementById('claudeModelSelect').value;
-  chrome.storage.sync.set({ anthropicKeys: keys, model }, () => {
-    if (!keys.length) toast('Claude keys cleared'); else toast('◆ Claude settings saved');
+$('saveGroq').addEventListener('click', () => {
+  const keys = readKeys(['gk1', 'gk2', 'gk3']);
+  chrome.storage.sync.set({ groqKeys: keys, groqModel: $('groqModelSelect').value }, () => {
+    toast(keys.length ? 'Groq saved' : 'Groq keys removed');
+    refreshStatus();
   });
 });
 
-document.getElementById('testClaude').addEventListener('click', async () => {
-  const keys = ['ck1', 'ck2'].map(id => document.getElementById(id).value.trim()).filter(Boolean);
-  if (!keys.length) { toast('Enter a Claude key first', true); return; }
-  await chrome.storage.sync.set({ anthropicKeys: keys });
-  const btn = document.getElementById('testClaude');
-  btn.textContent = '…'; btn.disabled = true;
+// Tests only the named provider (no fallback), so a passing test means
+// that provider really works.
+async function testProvider(provider, ids, btn, settings) {
+  const keys = readKeys(ids);
+  if (!keys.length) { toast(`Add a ${provider === 'claude' ? 'Claude' : 'Groq'} key first`, true); return; }
+  await chrome.storage.sync.set({ [provider === 'claude' ? 'anthropicKeys' : 'groqKeys']: keys, ...settings });
+  btn.disabled = true; btn.textContent = 'Testing…';
+  const started = performance.now();
   const res = await chrome.runtime.sendMessage({
     type: 'AI_REQUEST',
-    payload: { prompt: 'Say "OK" only.', systemPrompt: 'Reply with only "OK".' }
-  });
-  btn.textContent = '▸ Test'; btn.disabled = false;
-  if (res.error) toast('Error: ' + res.error, true);
-  else toast('▸ Connection OK');
+    payload: { prompt: 'Reply with OK.', systemPrompt: 'Reply with only "OK".', forceProvider: provider, maxTokens: 64 }
+  }).catch(e => ({ error: e.message }));
+  btn.disabled = false; btn.textContent = 'Test';
+  if (res?.error) toast(res.error, true);
+  else toast(`Connected · ${((performance.now() - started) / 1000).toFixed(1)}s`);
+  refreshStatus();
+}
+$('testClaude').addEventListener('click', e => testProvider('claude', ['ck1', 'ck2'], e.currentTarget, { model: $('claudeModelSelect').value }));
+$('testGroq').addEventListener('click', e => testProvider('groq', ['gk1', 'gk2', 'gk3'], e.currentTarget, { groqModel: $('groqModelSelect').value }));
+
+// ── Creativity ──────────────────────────────────────────────────────────
+
+$('tempRange').addEventListener('input', function () {
+  $('tempVal').textContent = (this.value / 10).toFixed(1);
 });
-
-// ── Groq keys ────────────────────────────────────────────────────────────
-
-document.getElementById('saveGroq').addEventListener('click', () => {
-  const keys = ['gk1', 'gk2', 'gk3'].map(id => document.getElementById(id).value.trim()).filter(Boolean);
-  const groqModel = document.getElementById('groqModelSelect').value;
-  chrome.storage.sync.set({ groqKeys: keys, groqModel }, () => {
-    if (!keys.length) toast('Groq keys cleared'); else toast('◆ Groq settings saved');
-  });
-});
-
-document.getElementById('testGroq').addEventListener('click', async () => {
-  const keys = ['gk1', 'gk2', 'gk3'].map(id => document.getElementById(id).value.trim()).filter(Boolean);
-  if (!keys.length) { toast('Enter a Groq key first', true); return; }
-  await chrome.storage.sync.set({ groqKeys: keys });
-  const prevProvider = await new Promise(r => chrome.storage.sync.get('provider', d => r(d.provider)));
-  await chrome.storage.sync.set({ provider: 'groq' });
-  const btn = document.getElementById('testGroq');
-  btn.textContent = '…'; btn.disabled = true;
-  const res = await chrome.runtime.sendMessage({
-    type: 'AI_REQUEST',
-    payload: { prompt: 'Say "OK" only.', systemPrompt: 'Reply with only "OK".' }
-  });
-  await chrome.storage.sync.set({ provider: prevProvider || 'claude' });
-  btn.textContent = '▸ Test'; btn.disabled = false;
-  if (res.error) toast('Error: ' + res.error, true);
-  else toast('▸ Connection OK');
-});
-
-// ── Temperature ──────────────────────────────────────────────────────────
-
-document.getElementById('tempRange').addEventListener('input', function () {
-  document.getElementById('tempVal').textContent = (this.value / 10).toFixed(1);
-});
-document.getElementById('saveTemp').addEventListener('click', () => {
-  const temperature = parseFloat(document.getElementById('tempRange').value) / 10;
-  chrome.storage.sync.set({ temperature }, () => toast('◆ Temperature saved'));
+$('saveTemp').addEventListener('click', () => {
+  chrome.storage.sync.set({ temperature: parseFloat($('tempRange').value) / 10 }, () => toast('Creativity saved'));
 });
 
 // ── CV Generator ─────────────────────────────────────────────────────────
@@ -204,12 +250,14 @@ document.getElementById('generateCv').addEventListener('click', async () => {
   const notes = document.getElementById('cv-notes').value.trim();
 
   if (!name || !skills) {
-    statusEl.textContent = '⚠ Name and core skills are required.';
+    statusEl.className = 'status err';
+    statusEl.textContent = 'Add your name and skills to generate a CV.';
     return;
   }
 
   btn.disabled = true;
-  btn.textContent = '⟳ Writing CV…';
+  btn.textContent = 'Writing your CV…';
+  statusEl.className = 'status';
   statusEl.textContent = '';
 
   try {
@@ -247,25 +295,30 @@ WRITING STYLE:
 
     const res = await chrome.runtime.sendMessage({
       type: 'AI_REQUEST',
-      payload: { prompt, systemPrompt: 'You write polished, professional freelance CVs.', temperature: 0.8 }
+      payload: { prompt, systemPrompt: 'You write polished, professional freelance CVs.', temperature: 0.8, schema: FAI_SCHEMAS.cv, effort: 'medium' }
     });
     if (res.error) throw new Error(res.error);
 
-    let cv;
-    try { cv = JSON.parse(res.result.match(/\{[\s\S]*\}/)?.[0]); }
-    catch { throw new Error('Could not parse the generated CV — try again'); }
-    if (!cv?.profile || !Array.isArray(cv.coreServices)) throw new Error('Incomplete CV data — try again');
+    let cv = null;
+    try { cv = JSON.parse(res.result); } catch {
+      try { cv = JSON.parse(res.result.match(/\{[\s\S]*\}/)?.[0]); } catch {}
+    }
+    if (!cv) throw new Error('Could not read the generated CV. Try again.');
+    if (!cv?.profile || !Array.isArray(cv.coreServices)) throw new Error('The CV came back incomplete. Try again.');
 
     await chrome.storage.local.set({
       faiCvData: { name, title, ...cv, generatedAt: Date.now() }
     });
 
     chrome.tabs.create({ url: chrome.runtime.getURL('cv.html') });
-    statusEl.textContent = '✓ CV opened in a new tab.';
+    statusEl.className = 'status ok';
+    statusEl.textContent = 'CV opened in a new tab.';
+    refreshStatus();
   } catch (e) {
-    statusEl.textContent = '⚠ ' + e.message;
+    statusEl.className = 'status err';
+    statusEl.textContent = e.message;
   } finally {
     btn.disabled = false;
-    btn.textContent = '◆ Generate CV';
+    btn.textContent = 'Generate CV';
   }
 });
