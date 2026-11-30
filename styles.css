@@ -150,3 +150,33 @@
   .fai-field-btn, .fai-toast { transition: none; }
   .fai-field-btn[data-state="running"]::before { animation: none; }
 }
+
+/* ── "Fill this step" + Re-plan in the niche bar ── */
+.fai-niche-bar #fai-fill-step {
+  padding: 7px 14px;
+  border: 1px solid var(--fai-ink);
+  border-radius: 8px;
+  background: var(--fai-ink);
+  color: #FFFFFF;
+  font: 600 12.5px system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: inset 0 -3px 0 var(--fai-mark);
+}
+.fai-niche-bar #fai-fill-step:hover { background: #0F766E; border-color: #0F766E; }
+.fai-niche-bar #fai-fill-step:disabled { opacity: 0.55; cursor: progress; }
+
+/* ── Field being typed into ── */
+.fai-typing-target {
+  outline: 2px solid #F5C518 !important;
+  outline-offset: 2px !important;
+  animation: fai-glow 1.4s ease-in-out infinite;
+  transition: outline-color 0.2s;
+}
+@keyframes fai-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 197, 24, 0.0); }
+  50% { box-shadow: 0 0 0 7px rgba(245, 197, 24, 0.28); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fai-typing-target { animation: none; }
+}

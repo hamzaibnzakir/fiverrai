@@ -170,6 +170,7 @@ async function humanType(el, text) {
 
     current += char;
     emit(current, char, new InputEvent('input', { inputType: 'insertText', data: char, bubbles: true }));
+    if (_faiTyping) Studio.typed(current, _faiTyping.sweet);
 
     await sleep(_charDelay(char, prev));
     if (!isFast() && Math.random() < 0.035) await sleep(rand(200, 560)); // mid-thought pause
@@ -179,6 +180,23 @@ async function humanType(el, text) {
   el.dispatchEvent(new Event('change', { bubbles: true }));
   await sleep(rand(70, 150));
   el.dispatchEvent(new Event('blur', { bubbles: true }));
+}
+
+// Studio meter + field highlight around a typing run.
+let _faiTyping = null;
+function startTyping(label, limit, sweet, el) {
+  _faiTyping = { sweet };
+  Studio.typing(label, { limit, sweet });
+  markTarget(el, true);
+  el?.scrollIntoView?.({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+function stopTyping(el) {
+  _faiTyping = null;
+  markTarget(el, false);
+}
+async function typeIntoField(el, text, label, limit, sweet) {
+  startTyping(label, limit, sweet, el);
+  try { await humanType(el, text); } finally { stopTyping(el); }
 }
 
 async function typeTag(input, tag) {
@@ -507,11 +525,11 @@ function forceRefreshResearch(kw) {
   _forceWebRefresh = true;
 }
 
-// Claude web search layer: what buyers in this niche are asking for right
+// Groq browser-search layer: what buyers in this niche are asking for right
 // now, which angles are trending, and pricing chatter — the things a single
 // Fiverr search page can't show. Background caches it per niche for 6h, so
 // it costs one research call per niche, not one per button. Returns '' when
-// off, when no Claude key is set, or on any failure.
+// off, when no Groq key is set, or on any failure.
 let _forceWebRefresh = false;
 async function fetchWebInsights(kw) {
   if (!faiWebResearch) return '';
@@ -552,6 +570,203 @@ function marketContext(brief) {
 // Pick a random item so repeated generations for the same keyword take a different creative angle
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
+// ── Think → write → check pipeline ───────────────────────────────────────────
+//
+// 1. RESEARCH  live Fiverr data for the niche (+ Groq web search), cached.
+// 2. THINK     one planning call per niche, streamed so Studio can show the
+//              model reasoning live. It decides the buyer, the exact search
+//              keyword, the angle, proof points and price anchors. Every
+//              field then writes to the same plan, so title, tags, packages
+//              and description agree with each other.
+// 3. WRITE     the field itself, with the plan + that field's researched
+//              Fiverr rules (fields.js) + a strict JSON schema.
+// 4. CHECK     fields.js validates the output (limits, keyword placement,
+//              banned words, contact info…). Anything that fails goes back
+//              for one targeted revision; anything still over a hard limit
+//              is trimmed on a word boundary as a last resort.
+// 5. TYPE      typed into Fiverr with a live character meter.
+
+const STRATEGY_TTL_MS = 60 * 60 * 1000;
+let _faiStreamPort = null;
+
+function getDepth() {
+  return new Promise(r => chrome.storage.sync.get(['thinkingDepth'], d => r(FAI_DEPTH[d.thinkingDepth] || FAI_DEPTH.balanced)));
+}
+
+function strategyKey(kw) { return `faiStrategy:${kw.toLowerCase().trim()}`; }
+function getCachedStrategy(kw) {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(strategyKey(kw)) || 'null');
+    return c && Date.now() - c.ts < STRATEGY_TTL_MS ? c.data : null;
+  } catch { return null; }
+}
+function setCachedStrategy(kw, data) {
+  try { sessionStorage.setItem(strategyKey(kw), JSON.stringify({ ts: Date.now(), data })); } catch {}
+}
+
+// Streams a generation through the background worker. Reasoning deltas go
+// to onReasoning as they arrive; resolves with the final answer text.
+function streamAsk(payload, { onReasoning, onWait } = {}) {
+  return new Promise((resolve, reject) => {
+    const port = chrome.runtime.connect({ name: 'fai-stream' });
+    _faiStreamPort = port;
+    let settled = false;
+    port.onMessage.addListener(m => {
+      if (m.type === 'reasoning') onReasoning?.(m.delta);
+      else if (m.type === 'wait') onWait?.(parseInt(m.delta, 10));
+      else if (m.type === 'done') { settled = true; port.disconnect(); resolve(m.text); }
+      else if (m.type === 'error') { settled = true; port.disconnect(); reject(new Error(m.error)); }
+    });
+    port.onDisconnect.addListener(() => {
+      _faiStreamPort = null;
+      if (!settled) reject(new Error(_faiStop ? 'Stopped' : 'Connection to the extension was lost — refresh the page'));
+    });
+    port.postMessage({ type: 'START', payload });
+  });
+}
+
+function stopEverything() {
+  _faiStop = true;
+  try { _faiStreamPort?.disconnect(); } catch {}
+}
+
+async function getStrategy(kw, { force = false } = {}) {
+  Studio.research(null, kw);
+  const t0 = Date.now();
+  const brief = await researchMarket(kw, null);
+  if (!isFast()) await sleep(Math.max(0, 700 - (Date.now() - t0))); // let the scan read on screen
+  Studio.research(brief, kw, faiResearchEnabled);
+  if (!force) {
+    const cached = getCachedStrategy(kw);
+    if (cached) {
+      Studio.stage('plan', 'Using the plan for this niche');
+      Studio.plan(cached);
+      await sleep(isFast() ? 250 : 900);
+      return cached;
+    }
+  }
+  if (_faiStop) throw new Error('Stopped');
+
+  const depth = await getDepth();
+  const p = await getProfile();
+  const who = [p.faiYears && `${p.faiYears} years of experience`, p.faiCountry && `based in ${p.faiCountry}`].filter(Boolean).join(', ');
+  Studio.stage('plan', 'Thinking before writing');
+
+  const prompt = `You are planning a Fiverr gig before any copy is written. The service: "${kw}".${who ? `\nThe seller: ${who}.` : ''}${marketContext(brief)}
+
+Think it through properly first:
+- Who actually buys this on Fiverr, and what exact words do they type into search?
+- What do the ranking gigs all say, and where are they generic or vague?
+- What is the buyer worried about (cost, speed, quality, being ghosted, revisions)?
+- What concrete, truthful proof can this seller show (tools, file formats, process, turnaround)?
+- How should three tiers be scoped and priced against the real market data above?
+
+Then reply with ONLY this JSON, no markdown:
+{
+  "buyer": "who buys this, max 8 words",
+  "pain": "their main problem in one short sentence",
+  "promise": "the outcome they get, one short sentence",
+  "primaryKeyword": "the 2-4 word phrase buyers actually search, lowercase",
+  "secondaryKeywords": ["4-6 related search phrases, lowercase"],
+  "angle": "what makes this gig different, max 12 words",
+  "proof": ["3-5 concrete specifics to mention: tools, formats, steps, turnaround"],
+  "tone": "2-3 words",
+  "tierScope": { "basic": "what basic covers", "standard": "...", "premium": "..." },
+  "priceAnchors": { "basic": 0, "standard": 0, "premium": 0 },
+  "deliveryDays": { "basic": 0, "standard": 0, "premium": 0 },
+  "avoid": ["3-5 overused phrases competitors use that this gig must not"]
+}`;
+
+  let raw;
+  try {
+    raw = await streamAsk(
+      { prompt, reasoning: depth.plan, maxTokens: depth.planTokens, temperature: 0.6 },
+      { onReasoning: d => Studio.reason(d), onWait: s => Studio.wait(s) }
+    );
+  } catch (e) {
+    if (_faiStop) throw e;
+    // Streaming unavailable — fall back to a normal call with a schema.
+    raw = await ask(prompt, '', 0.6, { schema: FAI_SCHEMAS.strategy, effort: depth.plan, maxTokens: depth.planTokens });
+  }
+  let s = parseJSON(raw);
+  if (!s?.primaryKeyword) {
+    raw = await ask(prompt, '', 0.6, { schema: FAI_SCHEMAS.strategy, effort: 'low', maxTokens: 2500 });
+    s = parseJSON(raw);
+  }
+  if (!s?.primaryKeyword) throw new Error('Planning step didn’t return a usable plan — try again');
+  s.primaryKeyword = String(s.primaryKeyword).toLowerCase().trim();
+  Studio.plan(s);
+  setCachedStrategy(kw, s);
+  await sleep(isFast() ? 300 : 1100); // let the plan land on screen
+  return s;
+}
+
+function planBlock(s) {
+  if (!s) return '';
+  const list = a => (Array.isArray(a) ? a : []).filter(Boolean).join('; ');
+  return `\n\nGIG PLAN (decided in the planning step — follow it):
+- Buyer: ${s.buyer}. Their problem: ${s.pain}. What they get: ${s.promise}
+- Primary keyword (use this exact phrase): "${s.primaryKeyword}"
+- Secondary keywords: ${list(s.secondaryKeywords)}
+- Angle: ${s.angle}
+- Proof points you can use: ${list(s.proof)}
+- Tone: ${s.tone}
+- Never use these overused phrases: ${list(s.avoid)}`;
+}
+
+function rulesBlock(fieldKey, limit) {
+  const spec = FAI_FIELDS.SPECS[fieldKey];
+  return `\n\nFIVERR RULES FOR ${spec.label.toUpperCase()}${limit ? ` (this field's limit on the page: ${limit} characters)` : ''}:\n${spec.rules}`;
+}
+
+// Generates one field through write → check → (revise). Returns
+// { value, checks }. `extract` pulls the field value out of the parsed JSON
+// (or raw text); `task` is the field-specific brief.
+async function writeField(fieldKey, kw, { task, schema, extract, limit, ctx = {}, temperature, maxTokens }) {
+  const spec = FAI_FIELDS.SPECS[fieldKey];
+  const strategy = await getStrategy(kw);
+  if (_faiStop) throw new Error('Stopped');
+  const depth = await getDepth();
+  const checkCtx = { primaryKeyword: strategy.primaryKeyword, limit: limit || spec.max, ...ctx };
+
+  Studio.writing(`Writing the ${spec.label.toLowerCase()}`, strategy);
+  const system = task + planBlock(strategy) + rulesBlock(fieldKey, checkCtx.limit) + HUMAN_VOICE;
+  const raw = await ask(`Service: ${kw}`, system, temperature, { schema, effort: depth.write, maxTokens });
+  let value = extract(schema ? parseJSON(raw) : raw, raw);
+  if (value == null) throw new Error(`The ${spec.label.toLowerCase()} came back empty — try again`);
+
+  let checks = spec.check ? spec.check(value, checkCtx) : [];
+  Studio.checks(checks, false);
+  await sleep(isFast() ? 300 : 900);
+
+  const failing = checks.filter(c => !c.ok);
+  if (failing.length && !_faiStop) {
+    Studio.checks(checks, true);
+    const fix = `${system}\n\nYOUR DRAFT:\n${typeof value === 'string' ? value : JSON.stringify(value)}\n\nREVISE THE DRAFT. Keep everything that works and fix ONLY these problems:\n${failing.map(c => `- ${c.fix}`).join('\n')}\nReturn the full revised result in the same format.`;
+    const raw2 = await ask(`Service: ${kw}`, fix, 0.4, { schema, effort: 'low', maxTokens });
+    const v2 = extract(schema ? parseJSON(raw2) : raw2, raw2);
+    if (v2 != null) {
+      const checks2 = spec.check(v2, checkCtx);
+      // Keep whichever version passes more checks.
+      if (checks2.filter(c => c.ok).length >= checks.filter(c => c.ok).length) { value = v2; checks = checks2; }
+    }
+    Studio.checks(checks, false);
+    await sleep(isFast() ? 300 : 900);
+  }
+  return { value, checks, strategy };
+}
+
+function passRate(checks) {
+  const ok = checks.filter(c => c.ok).length;
+  return `${ok}/${checks.length}`;
+}
+
+// Visual "being typed" marker on the Fiverr field.
+function markTarget(el, on) {
+  if (!el) return;
+  el.classList.toggle('fai-typing-target', on);
+}
+
 function findByNearbyText(selector, pattern, maxDepth = 6) {
   const all = [...document.querySelectorAll('h3,h4,h5,p,label,div,span')];
   const heading = all.find(el => el.children.length === 0 && pattern.test(el.textContent.trim()));
@@ -568,8 +783,13 @@ function findByNearbyText(selector, pattern, maxDepth = 6) {
 
 // ── Inline button factory ─────────────────────────────────────────────────────
 
-function makeBtn(label, onClick) {
+// makeBtn(label, onClick) or makeBtn(label, studioLabel, onClick).
+// onClick(kw, setStatus) may return { label, stats, target, note } for the
+// Studio summary card.
+function makeBtn(label, studioLabel, onClick) {
+  if (typeof studioLabel === 'function') { onClick = studioLabel; studioLabel = null; }
   label = label.replace(/^◆\s*/, '');
+  studioLabel = studioLabel || label.replace(/^(Generate|Write|Add)\s+/i, '');
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'fai-field-btn';
@@ -583,42 +803,50 @@ function makeBtn(label, onClick) {
 
   let running = false;
   const setStatus = (t) => { if (running) setText(t, 'running'); };
-  btn.addEventListener('click', async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (running) { // second click while running = Stop
-      _faiStop = true;
-      running = false;
-      setText(label);
-      setMsg('Stopped', 'warn');
-      return;
-    }
+  const stop = () => {
+    stopEverything();
+    running = false;
+    setText(label);
+    Studio.fail('Stopped. Nothing after this point was typed.');
+  };
+  btn.run = async () => {
+    if (running) { stop(); return; }
     const kw = getKeywords();
     if (!kw) {
       setText('Add a niche first', 'error');
       document.getElementById('fai-gig-niche')?.focus();
       setTimeout(() => setText(label), 2200);
-      return;
+      throw new Error('Add a niche first');
     }
     _faiStop = false;
     running = true;
     setText('Working… click to stop', 'running');
+    Studio.open(studioLabel, { onStop: stop });
     try {
-      await onClick(kw, setStatus);
+      const summary = await onClick(kw, setStatus);
+      if (_faiStop) return;
       running = false;
-      if (!_faiStop) {
-        setText('Done', 'done');
-        setTimeout(() => { if (!running) setText(label); }, 2500);
-      } else {
-        setText(label);
-      }
+      setText('Done', 'done');
+      Studio.done({
+        title: `${summary?.label || studioLabel} written`,
+        stats: summary?.stats || [],
+        note: summary?.note,
+        target: summary?.target || btn,
+      });
+      setTimeout(() => { if (!running) setText(label); }, 2500);
     } catch (err) {
       running = false;
-      if (_faiStop) { setText(label); return; }
+      if (_faiStop) return;
       setText(err.message.slice(0, 48), 'error');
-      setMsg(err.message, 'error');
+      Studio.fail(err.message);
       setTimeout(() => { if (!running) setText(label); }, 4000);
+      throw err;
     }
+  };
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.run().catch(() => {});
   });
   return btn;
 }
@@ -627,10 +855,14 @@ function makeBtn(label, onClick) {
 
 function injectNicheBar() {
   if (document.getElementById('fai-niche-bar')) return;
+  // First visible field of whichever gig step is open, so the bar (and the
+  // "Fill this step" button) shows on every step, not just Overview.
   const anchor = (
-    document.querySelector('textarea[placeholder*="I will"]') ||
-    document.querySelector('input[placeholder*="I will"]') ||
-    document.querySelector('textarea[maxlength="80"]')
+    findTitleEl() ||
+    document.querySelector('textarea[placeholder*="Name your package"]')?.closest('table') ||
+    document.querySelector('.ql-toolbar') ||
+    document.querySelector('textarea[placeholder*="Request necessary details" i]') ||
+    document.querySelector('input[type="file"][accept*="image" i]')
   );
   if (!anchor) return;
 
@@ -649,9 +881,28 @@ function injectNicheBar() {
     <label for="fai-gig-niche">Gig niche</label>
     <input id="fai-gig-niche" type="text" autocomplete="off">
     <span id="fai-research-status">Used by every AI button on this gig</span>
-    <button id="fai-refresh-research" type="button" title="Pull fresh market data for this niche">Refresh data</button>
+    <button id="fai-refresh-research" type="button" title="Pull fresh market data and plan this niche again">Re-plan</button>
+    <button id="fai-fill-step" type="button">Fill this step</button>
   `;
   container.before(bar);
+
+  // Runs every AI button on the current step, top to bottom. The plan is
+  // made once and reused, so the later fields go quickly.
+  bar.querySelector('#fai-fill-step').addEventListener('click', async (e) => {
+    e.preventDefault();
+    const fillBtn = e.currentTarget;
+    const btns = [...document.querySelectorAll('.fai-field-btn')].filter(b => isVisible(b) && typeof b.run === 'function');
+    if (!btns.length) return;
+    fillBtn.disabled = true;
+    try {
+      for (const b of btns) {
+        if (_faiStop && b !== btns[0]) break;
+        await b.run();
+        await sleep(isFast() ? 300 : 900);
+      }
+    } catch { /* the failing button already shows its error */ }
+    fillBtn.disabled = false;
+  });
 
   // Rotate placeholder examples
   const nicheInput = bar.querySelector('#fai-gig-niche');
@@ -663,6 +914,7 @@ function injectNicheBar() {
     const kw = getKeywords();
     if (!kw) { statusEl.textContent = 'Type a niche first'; setTimeout(() => { statusEl.textContent = 'Used by every AI button on this gig'; }, 2000); return; }
     forceRefreshResearch(kw);
+    try { sessionStorage.removeItem(strategyKey(kw)); } catch {}
     refreshBtn.disabled = true;
     const brief = await researchMarket(kw, (t) => { statusEl.textContent = t; });
     refreshBtn.disabled = false;
@@ -711,157 +963,143 @@ function injectNicheBar() {
 
 // ── Page 1: Overview ──────────────────────────────────────────────────────────
 
-function injectPage1() {
-  injectNicheBar();
-  // Title
-  const titleEl = (
-    document.querySelector('textarea[placeholder*="I will"]') ||
+function findTitleEl() {
+  return document.querySelector('textarea[placeholder*="I will"]') ||
     document.querySelector('input[placeholder*="I will"]') ||
     document.querySelector('textarea[maxlength="80"]') ||
-    document.querySelector('input[maxlength="80"]')
-  );
+    document.querySelector('input[maxlength="80"]');
+}
+
+function titleLimit(el) {
+  // Fiverr's 80 includes the 6-character "I will" prefix the field shows.
+  const live = FAI_FIELDS.liveLimit(el, 80);
+  return live >= 80 ? live - 6 : live;
+}
+
+async function genTitle(kw, titleEl = findTitleEl()) {
+  if (!titleEl) throw new Error('Title field not found on this step');
+  const limit = titleLimit(titleEl);
+  const angle = pick([
+    'After the keyword, add a strong, specific outcome the buyer gets.',
+    'After the keyword, name the exact tool, platform or method.',
+    'After the keyword, say who it is for, if that sharpens it.',
+    'After the keyword, add one concrete scope detail (format, count or deliverable).',
+    'After the keyword, add the differentiator from the plan.',
+  ]);
+  const { value, checks } = await writeField('title', kw, {
+    limit,
+    temperature: 0.9,
+    maxTokens: 1500,
+    task: `Write a Fiverr gig title. Reply with ONLY the title text, no quotes.
+Correct pattern: "[primary keyword] + [specific detail]" — e.g. "design a modern Shopify store with a custom theme", not "boost your sales with a custom Shopify store" (keyword buried).
+${angle}
+A concrete detail beats an impressive-sounding adjective every time.`,
+    extract: (_, raw) => {
+      const t = String(raw || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+      return t.replace(/^["'“”]+|["'“”]+$/g, '').replace(/^i will\s+/i, '').trim() || null;
+    },
+  });
+  const text = FAI_FIELDS.clamp(value, limit);
+  await typeIntoField(titleEl, text, 'Gig title', limit, FAI_FIELDS.SPECS.title.sweet);
+  return { label: 'Title', stats: [[`${text.length}/${limit}`, 'characters'], [passRate(checks), 'checks passed']], target: titleEl };
+}
+
+function findTagEl() {
+  return findByNearbyText('input', /positive keywords/i) ||
+    findByNearbyText('input', /5 tags maximum/i) ||
+    document.querySelector('input[placeholder*="tag" i]');
+}
+
+async function genTags(kw, tagEl = findTagEl()) {
+  if (!tagEl) throw new Error('Tags field not found on this step');
+  const { value, checks } = await writeField('tags', kw, {
+    schema: FAI_SCHEMAS.tags,
+    maxTokens: 1500,
+    task: `Write exactly 5 Fiverr search tags for this gig. Return JSON: {"tags": ["...", "...", "...", "...", "..."]}.
+Use the primary keyword as one tag and the secondary keywords from the plan as the base for the rest. Think about how a buyer searches, not how a seller titles.`,
+    extract: (d) => Array.isArray(d?.tags) ? d.tags.map(t => String(t).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()) : null,
+  });
+  const tags = [...new Set(value.map(t => FAI_FIELDS.clamp(t, 20)).filter(Boolean))].slice(0, 5);
+  startTyping('Search tags', null, null, tagEl);
+  for (const tag of tags) { if (_faiStop) break; await typeTag(tagEl, tag); await humanDelay(); }
+  stopTyping(tagEl);
+  return { label: 'Tags', stats: [[String(tags.length), 'tags added'], [`${Math.max(...tags.map(t => t.length))}/20`, 'longest tag'], [passRate(checks), 'checks passed']], target: tagEl };
+}
+
+function injectPage1() {
+  injectNicheBar();
+  const titleEl = findTitleEl();
   if (titleEl && !titleEl.dataset.faiDone) {
     titleEl.dataset.faiDone = '1';
-    const btn = makeBtn('◆ Generate Title', async (kw, setStatus) => {
-      setMsg('Generating title…', 'info');
-      const brief = await researchMarket(kw, setStatus);
-      setStatus?.('⟳ Writing title…');
-      const angle = pick([
-        'After the front-loaded keyword: add a strong, specific outcome the buyer gets.',
-        'After the front-loaded keyword: name the exact tool/platform/method used.',
-        'After the front-loaded keyword: specify who it\'s for (a specific buyer type), if that sharpens it.',
-        'After the front-loaded keyword: add one concrete scope detail (a format, a count, a deliverable type) instead of a vague adjective.',
-        'After the front-loaded keyword: add a specific differentiator — what makes this approach different from the generic version of this service.',
-      ]);
-      const text = await ask(`Keywords: ${kw}`,
-        `Write a short, SEO-optimized Fiverr gig title. The field already shows "I will" — write ONLY what comes after "I will". Do NOT include "I will".
-Max 60 chars.
-
-HARD RULE (Fiverr's single highest-weight title ranking signal, this is non-negotiable): the exact primary keyword/service from "${kw}" must be the very first thing after "I will" — within the first 3-4 words. Do not open with a hook, outcome, or adjective before it.
-Correct pattern: "[primary keyword] + [specific detail from the angle below]" — e.g. "design a modern Shopify store with a custom theme," not "boost your sales with a custom Shopify store" (keyword buried).
-${angle}
-Prefer a concrete, specific detail over a vague impressive-sounding adjective — a real deliverable, tool, or scope detail beats a word like "amazing" or "professional" every time.
-Avoid defaulting to the most generic, expected phrasing after the keyword — this must read differently from a typical templated gig title.
-Reply with ONLY the text, no quotes.${marketContext(brief)}${HUMAN_VOICE}`,
-        1.0
-      );
-      const clean = text.replace(/^["']|["']$/g, '').trim().replace(/^i will\s+/i, '').trim();
-      await humanType(titleEl, clean.slice(0, 73));
-      setMsg('Title filled!', 'success');
-    });
+    const btn = makeBtn('Write title', 'Gig title', (kw) => genTitle(kw));
     titleEl.closest('div')?.after(btn);
   }
-
-  // Tags
-  const tagEl = (
-    findByNearbyText('input', /positive keywords/i) ||
-    findByNearbyText('input', /5 tags maximum/i) ||
-    document.querySelector('input[placeholder*="tag" i]')
-  );
+  const tagEl = findTagEl();
   if (tagEl && !tagEl.dataset.faiDone) {
     tagEl.dataset.faiDone = '1';
-    const btn = makeBtn('◆ Generate Tags', async (kw, setStatus) => {
-      setMsg('Adding tags…', 'info');
-      const brief = await researchMarket(kw, setStatus);
-      setStatus?.('⟳ Writing tags…');
-      const raw = await ask(`Keywords: ${kw}`,
-        `Generate exactly 5 Fiverr search tags for a gig about: ${kw}.
-Rules:
-- lowercase, letters/numbers/spaces only, no special characters.
-- Each tag MAX 20 characters total (Fiverr's hard limit per tag) — 2-3 short words, not 1.
-- Each tag should open a genuinely different search query than the others — vary the angle (tool, outcome, audience, technique) rather than 5 close variations of the same phrase.
-- Tags should extend the gig's search footprint beyond the obvious title phrase, not just restate it — think about how a buyer might search this differently than how a seller would title it.
-Return JSON: {"tags": ["...", "...", "...", "...", "..."]}. Example tags: algo trading, mt5 bot, python trading, expert advisor, automated trading${marketContext(brief)}`,
-        undefined, { schema: FAI_SCHEMAS.tags }
-      );
-      const parsedTags = parseJSON(raw)?.tags;
-      const tags = (Array.isArray(parsedTags) ? parsedTags : raw.split(','))
-        .map(t => t.trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 20).trim())
-        .filter(Boolean)
-        .slice(0, 5);
-      for (const tag of tags) { await typeTag(tagEl, tag); await humanDelay(); }
-      setMsg('Tags added!', 'success');
-    });
+    const btn = makeBtn('Write tags', 'Search tags', (kw) => genTags(kw));
     tagEl.closest('div')?.after(btn);
   }
 }
 
 // ── Page 2: Pricing ───────────────────────────────────────────────────────────
 
+async function genPackages(kw) {
+  const names = [...document.querySelectorAll('textarea[placeholder*="Name your package"]')].filter(isVisible).slice(0, 3);
+  if (!names.length) throw new Error('Package fields not found — scroll to the pricing table first');
+  const descEls = [...document.querySelectorAll('textarea[placeholder*="Describe the details"]')].filter(isVisible).slice(0, 3);
+  const nameLimit = FAI_FIELDS.liveLimit(names[0], FAI_FIELDS.SPECS.packageName.max);
+  const descLimit = FAI_FIELDS.liveLimit(descEls[0], FAI_FIELDS.SPECS.packages.max);
+
+  const { value, checks } = await writeField('packages', kw, {
+    schema: FAI_SCHEMAS.packages,
+    limit: descLimit,
+    ctx: { nameLimit },
+    maxTokens: 2500,
+    task: `Create the 3 Fiverr packages for this gig. Return ONLY JSON:
+{ "basic": { "name": "...", "description": "...", "price": 0 }, "standard": {...}, "premium": {...} }
+Use the plan's tier scope and price anchors (they are grounded in the live market data). Basic = minimal, standard = full job, premium = everything plus extras.
+Descriptions lead with the concrete deliverable, e.g. "A custom logo with 2 revisions and the source file" — not "This Starter package includes…".`,
+    extract: (d) => {
+      const inner = d?.packages || d;
+      if (!inner) return null;
+      const lower = {};
+      for (const k of Object.keys(inner)) lower[k.toLowerCase()] = inner[k];
+      return lower.basic && lower.standard && lower.premium ? lower : null;
+    },
+  });
+
+  const prices = [...document.querySelectorAll('input[type="number"], input[type="text"]')]
+    .filter(el => el.closest('td, [class*="price"]') && isVisible(el)).slice(0, 3);
+  const tiers = ['basic', 'standard', 'premium'];
+  for (let i = 0; i < 3; i++) {
+    if (_faiStop) break;
+    const pkg = value[tiers[i]];
+    if (!pkg) continue;
+    if (names[i]) await typeIntoField(names[i], FAI_FIELDS.clamp(pkg.name, nameLimit), `${cap(tiers[i])} name`, nameLimit);
+    await humanDelay();
+    if (descEls[i]) await typeIntoField(descEls[i], FAI_FIELDS.clamp(pkg.description, descLimit), `${cap(tiers[i])} description`, descLimit, FAI_FIELDS.SPECS.packages.sweet);
+    await humanDelay();
+    if (prices[i]) await typeIntoField(prices[i], String(Math.max(5, Math.round(Number(pkg.price) || 5))), `${cap(tiers[i])} price`);
+    await humanDelay();
+  }
+  return {
+    label: 'Packages',
+    stats: [[`$${Math.round(value.basic.price)}–$${Math.round(value.premium.price)}`, 'price range'], [passRate(checks), 'checks passed'], ['3', 'tiers filled']],
+    target: names[0],
+  };
+}
+
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
 function injectPage2() {
   injectNicheBar();
   const nameFields = [...document.querySelectorAll('textarea[placeholder*="Name your package"]')].slice(0, 3);
   if (!nameFields.length) return;
-
   const anchor = nameFields[0].closest('table, div[class*="package"], section') || nameFields[0].closest('div');
   if (anchor && !anchor.dataset.faiDone) {
     anchor.dataset.faiDone = '1';
-    const btn = makeBtn('◆ Generate Packages', async (kw, setStatus) => {
-      setMsg('Generating packages…', 'info');
-      const brief = await researchMarket(kw, setStatus);
-      setStatus?.('⟳ Writing packages…');
-
-      const pricingRule = brief?.medianPrice
-        ? `- Prices: grounded in the live market data below — position Standard near the real median price for this niche, Basic meaningfully below it, Premium meaningfully above it. Don't undercut to rock-bottom and don't be the most expensive outlier either, unless the scope genuinely justifies it.`
-        : `- Prices: realistic for the gig type and tier (basic cheapest, premium highest). No live market data was available for this niche, so use your best judgment for the category.`;
-
-      const packagesPrompt = `Create 3 Fiverr packages for a gig about: ${kw}. Return ONLY valid JSON, no markdown code fences, no extra text:
-{
-  "basic":    { "name": "UNIQUE_NAME_1", "description": "...", "price": 30  },
-  "standard": { "name": "UNIQUE_NAME_2", "description": "...", "price": 75  },
-  "premium":  { "name": "UNIQUE_NAME_3", "description": "...", "price": 150 }
-}
-Rules:
-- Top-level keys must be exactly "basic", "standard", "premium" (lowercase) — nothing else.
-- Names: creative tier-appropriate names (NOT Basic/Standard/Premium). E.g. Starter, Growth, Pro, Elite, Essential, Advanced, Ultimate. Each must be DIFFERENT.
-- Description: 75-90 characters, one sentence. Lead with the concrete deliverable, not the package name — e.g. "A custom logo design with 2 revisions and the source file" beats "This Starter package includes a logo design..." Name real nouns (file formats, quantities, deliverable types) specific to this tier's scope — no filler adjectives.
-${pricingRule}
-- Escalate scope between tiers: basic = minimal, standard = full, premium = everything + extras.${marketContext(brief)}${HUMAN_VOICE}
-JSON only.`;
-
-      // Normalise whatever shape the model returns into {basic, standard, premium}
-      function normalisePkgs(obj) {
-        if (!obj || typeof obj !== 'object') return null;
-        // Unwrap common wrapper keys
-        const inner = obj.packages || obj.data || obj.result || obj;
-        const lower = {};
-        for (const k of Object.keys(inner)) lower[k.toLowerCase().trim()] = inner[k];
-        if (lower.basic && lower.standard && lower.premium) return lower;
-        return null;
-      }
-
-      async function generatePkgs() {
-        const raw = await ask(`Keywords: ${kw}`, packagesPrompt, undefined, { schema: FAI_SCHEMAS.packages, effort: 'medium' });
-        return normalisePkgs(parseJSON(raw));
-      }
-
-      let pkgs = await generatePkgs();
-      if (!pkgs) {
-        setMsg('Retrying package generation…', 'info');
-        pkgs = await generatePkgs();
-      }
-      if (!pkgs) throw new Error('Invalid package data — try again');
-
-      // Re-query at click time — Fiverr React may have re-rendered since inject
-      const freshNames  = [...document.querySelectorAll('textarea[placeholder*="Name your package"]')].filter(isVisible).slice(0, 3);
-      const freshDescs  = [...document.querySelectorAll('textarea[placeholder*="Describe the details"]')].filter(isVisible).slice(0, 3);
-      const priceInputs = [...document.querySelectorAll('input[type="number"], input[type="text"]')]
-        .filter(el => el.closest('td, [class*="price"]') && isVisible(el)).slice(0, 3);
-
-      if (!freshNames.length) throw new Error('Package fields not found — scroll to the pricing table first');
-
-      const tiers = ['basic', 'standard', 'premium'];
-      for (let i = 0; i < 3; i++) {
-        const pkg = pkgs[tiers[i]];
-        if (!pkg) continue;
-        setMsg(`Filling ${tiers[i]}…`, 'info');
-        if (freshNames[i]) { await humanType(freshNames[i], pkg.name); await humanDelay(); }
-        if (freshDescs[i]) { await humanType(freshDescs[i], pkg.description.trim().slice(0, 90)); await humanDelay(); }
-        if (priceInputs[i]) { await humanType(priceInputs[i], String(pkg.price)); await humanDelay(); }
-      }
-      setMsg('Packages done!', 'success');
-    });
-    anchor.before(btn);
+    anchor.before(makeBtn('Write packages', 'Packages', (kw) => genPackages(kw)));
   }
 }
 
@@ -889,319 +1127,219 @@ async function waitGone(selector, timeout = 5000) {
 
 // ── Page 3: Description & FAQ ─────────────────────────────────────────────────
 
-function injectPage3() {
-  injectNicheBar();
-  // ── Description ──
+async function genDescription(kw) {
   const editor = document.querySelector('.ql-editor[contenteditable="true"]');
-  const toolbar = document.querySelector('.ql-toolbar');
+  if (!editor) throw new Error('Description editor not found on this step');
+  const limit = FAI_FIELDS.liveLimit(editor, FAI_FIELDS.SPECS.description.max);
+  const hookStyle = pick([
+    'a question the buyer is asking themselves, then a short confident reassurance',
+    'a bold direct claim about the outcome, no question mark',
+    'a short relatable pain point stated as fact',
+    'a confident one-line promise of the result',
+  ]);
+  const whyStyle = pick([
+    'start each with a concrete specific or number where truthful',
+    'phrase each as a benefit to the buyer, addressed as "you"',
+    'start each with a strong verb',
+  ]);
 
-  if (editor && toolbar && !toolbar.dataset.faiDone) {
-    toolbar.dataset.faiDone = '1';
-    const btn = makeBtn('◆ Generate Description', async (kw, setStatus) => {
-      setMsg('Generating description…', 'info');
-      const brief = await researchMarket(kw, setStatus);
-      setStatus?.('⟳ Writing description…');
-      const hookStyle = pick([
-        'Question the buyer is likely asking themselves, followed by a short confident reassurance. E.g. "Looking for a custom Chrome extension to automate tasks? You\'re in the right place!"',
-        'A bold direct claim about the outcome you deliver, no question mark. E.g. "Your workflow shouldn\'t need 10 manual steps when one Chrome extension can do it."',
-        'A short relatable pain point the buyer has, stated as fact. E.g. "Repetitive browser tasks eat hours every week that a simple extension could save."',
-        'A confident one-line promise of the result, framed as a statement not a question.',
-      ]);
-      const whyStyle = pick([
-        'Start each with action words or adjectives. E.g. "Clean, scalable, well-documented code".',
-        'Start each with a number or concrete specific where possible. E.g. "3+ years building production Chrome extensions".',
-        'Phrase each as a short benefit TO the buyer, addressed as "you" — what they get or avoid, not a trait about you. E.g. "You get working code, not just a demo" or "No back-and-forth over vague requirements".',
-      ]);
+  const { value: d, checks } = await writeField('description', kw, {
+    schema: FAI_SCHEMAS.description,
+    limit,
+    temperature: 0.9,
+    maxTokens: 3000,
+    task: `Write the Fiverr gig description as JSON:
+{ "hook": "...", "intro": "...", "develop": ["6 items"], "why": ["4 items"], "scope": "...", "closing": "...", "cta": "..." }
+- hook: ${hookStyle}. 1-2 sentences, max 150 characters. Never start with "I". Name the buyer's specific problem or outcome from the plan.
+- intro: 1-2 sentences about the buyer's situation and what they get. Max 180 characters.
+- develop: exactly 6 concrete deliverables, 6-11 words each, using the plan's proof points. Vary the verbs.
+- why: exactly 4 selling points, 6-10 words each — ${whyStyle}.
+- scope: one matter-of-fact sentence on what's not included or is an add-on. Max 120 characters.
+- closing: 1-2 sentences inviting the order. Max 160 characters.
+- cta: one direct action sentence, 60-90 characters.
+Work in 3-4 secondary keywords naturally. Talk to the buyer as "you". No fake urgency.`,
+    extract: (x) => (x?.hook && Array.isArray(x.develop)) ? x : null,
+  });
 
-      const descPrompt = `Write a Fiverr gig description for: ${kw}. Return ONLY valid JSON with these exact keys:
-{
-  "hook": "...",
-  "intro": "...",
-  "develop": ["...", "...", "...", "...", "...", "..."],
-  "why": ["...", "...", "...", "..."],
-  "scope": "...",
-  "closing": "...",
-  "cta": "..."
-}
-
-CONVERSION COPYWRITING PRINCIPLES (apply these throughout, not just as a checklist item):
-- Specificity beats vague praise. A concrete noun (a file format, a named technique, a specific deliverable) always beats a generic adjective. Never pad a sentence with a word that could be deleted with no loss of meaning.
-- Clarity beats cleverness. A buyer skims this in seconds — every line should be understood on first read. Vary rhythm and word choice for freshness, never at the cost of instant clarity.
-- Talk to the buyer as "you," not about yourself as "I," wherever the sentence allows it without feeling forced — benefit-to-them beats trait-about-you.
-- No fake urgency or scarcity ("limited spots," "today only," etc.) — this is an evergreen gig listing, not a flash sale, and Fiverr's algorithm penalizes over-optimized manipulation tactics anyway.
-
-FIVERR PLATFORM RULES (this field has a hard 1,200-character cap — use the space, don't leave keyword-relevance signal on the table, but the whole description across every field below must total roughly 1100-1180 visible characters, using nearly the full allowance without literally hitting 1200 and risking truncation):
-- hook: ${hookStyle} 1-2 sentences, max 150 chars. Never start with "I" — open on a SPECIFIC version of the buyer's problem or outcome (name the actual pain/result), not a generic one that could apply to any gig in this category.
-- intro: 1-2 sentences framed around the BUYER's situation and what they get — who this is for and what problem it solves. Do not lead with your own bio; if experience is mentioned at all, it's a trailing trust cue, not the subject of the sentence. Max 180 chars.
-- develop: exactly 6 specific things you can build/deliver for this niche. Full short phrases, 6-10 words each — each one names a CONCRETE deliverable, format, or capability in real detail, not a clipped 3-word fragment. Diverse and specific — vary the wording between bullets (different verbs, different angles on the service), don't just restate "${kw}" six times with different endings.
-- why: exactly 4 selling points, 6-9 words each. ${whyStyle}
-- scope: ONE sentence stating something reasonable that's NOT included at this tier or requires a custom quote (e.g. "Rush delivery under 24h and multi-language versions are available as add-ons.") — this sets expectations up front and reduces disputes/scope-creep messages later. Max 120 chars. Keep it matter-of-fact, not apologetic.
-- closing: 1-2 sentences wrapping up the offer, inviting them to order, reinforcing the core value. Max 160 chars.
-- cta: one direct action sentence, 60-90 chars.
-- KEYWORD REPETITION CAP (this is the single most common reason Fiverr flags/rejects a description): the exact primary keyword phrase from "${kw}" may appear AT MOST 2 times in the ENTIRE output, combined across all fields — ideally once in the hook or intro, and at most once more anywhere else. Every other mention of the service must use a synonym, a related term, a pronoun ("it"/"this"), or just describe the deliverable without repeating the phrase. If you notice yourself about to use the exact phrase a 3rd time, rewrite that sentence around a synonym instead.
-- GENERAL WORD REPETITION CAP: this applies to EVERY meaningful word, not just the primary keyword — no single content word (a noun, verb, or adjective specific to the service — not common connector words like "the/a/and/your/with") may appear more than 3 times across the ENTIRE output. If you catch yourself reaching for the same word a 4th time, use a synonym instead. Reread your own draft before finalizing and swap out any word you've used 4+ times.
-- The primary keyword/service from "${kw}" must appear naturally within the hook or intro (Fiverr indexes description keywords, and early placement carries more weight) — but never stuff or repeat keywords artificially; write for the buyer first.
-- Also naturally work in 3-4 related/secondary terms (synonyms or adjacent tools/techniques for this niche) across the body — this broadens keyword relevance without repeating the primary phrase.
-- Avoid the most predictable, template-sounding phrasing — this should read differently each time it's generated, not like the same gig with nouns swapped.
-
-FIVERR COMPLIANCE — never include any of the following anywhere in the output, no exceptions:
-- Any contact info or off-platform payment method: email addresses, phone numbers, WhatsApp, Telegram, Skype, Discord, PayPal, or any invitation to communicate/pay outside Fiverr.
-- Unverifiable guarantees or absolute claims: "100% guaranteed," "#1," "best in the world," fake certifications, or promises you can't back up. Confidence is fine; false certainty is not.
-- Emojis, excessive punctuation ("!!!" "???"), ALL-CAPS shouting, or non-standard special characters.
-- Claims of official partnership/certification with a named brand or platform unless it's simply naming a tool you use (e.g. "I build with Shopify" is fine; "official Shopify partner" is not, unless literally true and stated as such elsewhere).
-- Anything that could read as copied from another seller's listing — this must be original phrasing every time.
-
-Output JSON only, no markdown, no char counts.${marketContext(brief)}${HUMAN_VOICE}`;
-
-      // Word-repetition checker — scans the assembled draft for any
-      // non-stopword used more than 3 times, so this is actually enforced
-      // in code rather than just hoped for in the prompt.
-      const DESC_STOPWORDS = new Set(['the','a','an','and','or','for','with','to','of','in','on','i','ill','you','your','youre','is','are','will','get','my','me','it','this','that','from','by','at','as','be','have','has','can','not','no','so','if','all','up','out','into','need','want','one','more','than','then','also','just','were','was','over','without','who','what','when','where','why','how','our','their']);
-      function findOverusedWords(text, maxCount = 3) {
-        const freq = {};
-        for (const w of String(text).toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/)) {
-          const clean = w.replace(/'/g, '');
-          if (clean.length < 4 || DESC_STOPWORDS.has(clean)) continue;
-          freq[clean] = (freq[clean] || 0) + 1;
-        }
-        return Object.entries(freq).filter(([, c]) => c > maxCount).map(([w]) => w);
-      }
-
-      async function generateDescription(extra = '') {
-        const data = await ask(`Keywords: ${kw}`, descPrompt + extra, 0.95, { schema: FAI_SCHEMAS.description, effort: 'medium' });
-        const d = parseJSON(data);
-        if (!d?.hook || !Array.isArray(d.develop)) return null;
-        return d;
-      }
-
-      let desc = await generateDescription();
-      let combined = desc ? [desc.hook, desc.intro, ...(desc.develop || []), ...(desc.why || []), desc.scope, desc.closing, desc.cta].filter(Boolean).join(' ') : '';
-      let overused = desc ? findOverusedWords(combined) : [];
-
-      if (!desc || overused.length) {
-        setMsg(overused.length ? 'Fixing repeated words…' : 'Retrying description…', 'info');
-        const warning = overused.length
-          ? `\n\nREVISION NEEDED: your previous draft repeated these words too many times (max 3 uses allowed each): ${overused.join(', ')}. Rewrite the full description using different vocabulary for those specific words — synonyms or rephrased sentences — while keeping the same structure and quality.`
-          : '';
-        const retry = await generateDescription(warning);
-        if (retry) desc = retry;
-      }
-      if (!desc?.hook || !Array.isArray(desc.develop)) throw new Error('Bad description format — try again');
-      const clean = s => String(s).replace(/\s*\(\d+.*?\)\s*/g, '').trim();
-      desc.hook    = clean(desc.hook);
-      desc.intro   = clean(desc.intro || '');
-      desc.develop = (desc.develop || []).map(b => clean(b)).filter(Boolean).slice(0, 6);
-      desc.why     = (desc.why || []).map(b => clean(b)).filter(Boolean).slice(0, 4);
-      desc.scope   = clean(desc.scope || '');
-      desc.closing = clean(desc.closing || '');
-      desc.cta     = clean(desc.cta || '');
-
-      editor.click();
-      editor.focus();
-      await sleep(rand(200, 350));
-
-      // Clear editor
-      document.execCommand('selectAll', false, null);
-      await sleep(60);
-      document.execCommand('delete', false, null);
-      await sleep(150);
-      editor.focus();
-      await sleep(80);
-
-      const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-      const devHtml = desc.develop.map(b => `<li>${esc(b)}</li>`).join('');
-      const whyHtml = desc.why.map(b => `<li>${esc(b)}</li>`).join('');
-      const html = `<p>${esc(desc.hook)}</p><p><br></p>`
-        + `<p>${esc(desc.intro)}</p><p><br></p>`
-        + `<p><strong>I can develop:</strong></p><ul>${devHtml}</ul><p><br></p>`
-        + `<p><strong>Why choose me?</strong></p><ul>${whyHtml}</ul><p><br></p>`
-        + (desc.scope ? `<p>${esc(desc.scope)}</p><p><br></p>` : '')
-        + `<p>${esc(desc.closing)}</p><p><br></p>`
-        + `<p>${esc(desc.cta)}</p>`;
-
-      document.execCommand('insertHTML', false, html);
-      await sleep(400);
-
-      setMsg('Description filled!', 'success');
-    });
-    btn.style.marginBottom = '6px';
-    btn.style.display = 'flex';
-    btn.style.width = 'fit-content';
-    toolbar.before(btn);
+  const clean = s => String(s || '').replace(/\s*\(\d+.*?\)\s*/g, '').trim();
+  const parts = {
+    hook: clean(d.hook), intro: clean(d.intro),
+    develop: (d.develop || []).map(clean).filter(Boolean).slice(0, 6),
+    why: (d.why || []).map(clean).filter(Boolean).slice(0, 4),
+    scope: clean(d.scope), closing: clean(d.closing), cta: clean(d.cta),
+  };
+  // Last-resort trim: drop words from the longest bullets until it fits.
+  while (FAI_FIELDS.descriptionLength(parts) > limit) {
+    const all = [...parts.develop, ...parts.why];
+    const longest = all.reduce((a, b) => (b.length > a.length ? b : a), '');
+    const arr = parts.develop.includes(longest) ? parts.develop : parts.why;
+    const i = arr.indexOf(longest);
+    const shorter = FAI_FIELDS.clamp(longest, Math.max(20, longest.length - 12));
+    if (shorter === longest) break;
+    arr[i] = shorter;
   }
 
-  // ── FAQs ──
-  const faqHeading = [...document.querySelectorAll('h2,h3,h4,p,div,span')]
-    .find(el => el.children.length === 0 && /frequently asked questions/i.test(el.textContent.trim()));
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `<p>${esc(parts.hook)}</p><p><br></p><p>${esc(parts.intro)}</p><p><br></p>`
+    + `<p><strong>I can develop:</strong></p><ul>${parts.develop.map(b => `<li>${esc(b)}</li>`).join('')}</ul><p><br></p>`
+    + `<p><strong>Why choose me?</strong></p><ul>${parts.why.map(b => `<li>${esc(b)}</li>`).join('')}</ul><p><br></p>`
+    + (parts.scope ? `<p>${esc(parts.scope)}</p><p><br></p>` : '')
+    + `<p>${esc(parts.closing)}</p><p><br></p><p>${esc(parts.cta)}</p>`;
 
+  const total = FAI_FIELDS.descriptionLength(parts);
+  const plain = [parts.hook, parts.intro, 'I can develop:', ...parts.develop.map(b => `• ${b}`), 'Why choose me?', ...parts.why.map(b => `• ${b}`), parts.scope, parts.closing, parts.cta].filter(Boolean).join('\n');
+
+  startTyping('Formatting the description', limit, FAI_FIELDS.SPECS.description.sweet, editor);
+  // The rich-text editor takes formatted HTML in one insert; the panel
+  // plays it back so you can read what's going in.
+  for (let i = 0; i <= plain.length && !_faiStop; i += isFast() ? 40 : 14) {
+    Studio.typed(plain.slice(0, i), FAI_FIELDS.SPECS.description.sweet);
+    await sleep(16);
+  }
+  Studio.typed(plain, FAI_FIELDS.SPECS.description.sweet);
+  editor.click(); editor.focus();
+  await sleep(rand(150, 300));
+  document.execCommand('selectAll', false, null);
+  await sleep(60);
+  document.execCommand('delete', false, null);
+  await sleep(150);
+  editor.focus();
+  document.execCommand('insertHTML', false, html);
+  await sleep(400);
+  stopTyping(editor);
+  return { label: 'Description', stats: [[`${total}/${limit}`, 'characters'], [passRate(checks), 'checks passed'], ['10', 'bullets']], target: editor };
+}
+
+function findFaqHeading() {
+  return [...document.querySelectorAll('h2,h3,h4,p,div,span')]
+    .find(el => el.children.length === 0 && /frequently asked questions/i.test(el.textContent.trim()));
+}
+
+async function genFaqs(kw) {
+  const concerns = [
+    'How long will it take? (concrete timeline with a reason)',
+    'What if I need changes after delivery? (specific revision policy)',
+    'What do you need from me to start? (exact requirements)',
+    'What exactly will I receive? (files, formats, access, documentation)',
+    'Have you done this before? (specific experience, tools, process)',
+  ].sort(() => Math.random() - 0.5);
+
+  const { value: faqs, checks } = await writeField('faqs', kw, {
+    schema: FAI_SCHEMAS.faqs,
+    temperature: 0.9,
+    maxTokens: 2500,
+    task: `Write exactly 5 FAQs a real buyer would ask about this gig, covering in order:
+${concerns.map((c, i) => `${i + 1}. ${c}`).join('\n')}
+Return JSON: { "faqs": [ { "question": "...", "answer": "..." } ] }
+Questions are short and casual, as the buyer would type them. Answers are first person, 160-260 characters, with real specifics (day counts, tools, file types). Use the exact primary keyword in at most one answer.
+BAD: "I will deliver high-quality results in a timely manner." GOOD: "Most projects take 3-5 days. You get the full source files, a setup guide and a walkthrough video."`,
+    extract: (x) => {
+      const a = Array.isArray(x) ? x : x?.faqs;
+      return Array.isArray(a) && a.length ? a : null;
+    },
+  });
+
+  const findAdd = () => [...document.querySelectorAll('a, button, span')]
+    .find(el => /^\+?\s*Add FAQ$/i.test(el.textContent.trim()) && isVisible(el));
+  let added = 0;
+  for (let i = 0; i < Math.min(faqs.length, 5); i++) {
+    if (_faiStop) break;
+    await waitGone('input[placeholder*="Add a Question" i]', 3000);
+    await sleep(rand(250, 450));
+    const addBtn = findAdd();
+    if (!addBtn) throw new Error(`"+ Add FAQ" button not found at FAQ ${i + 1}`);
+    addBtn.click();
+    const qEl = await waitFor('input[placeholder*="Add a Question" i]', 5000);
+    const aEl = await waitFor('textarea[placeholder*="Add an Answer" i]', 5000);
+    if (!qEl || !aEl) throw new Error(`FAQ form didn't open at FAQ ${i + 1}`);
+    const qLim = FAI_FIELDS.liveLimit(qEl, FAI_FIELDS.SPECS.faqs.qMax);
+    const aLim = FAI_FIELDS.liveLimit(aEl, FAI_FIELDS.SPECS.faqs.aMax);
+    await typeIntoField(qEl, FAI_FIELDS.clamp(faqs[i].question, qLim), `FAQ ${i + 1} question`, qLim);
+    await humanDelay();
+    await typeIntoField(aEl, FAI_FIELDS.clamp(faqs[i].answer, aLim), `FAQ ${i + 1} answer`, aLim, [160, 260]);
+    await humanDelay();
+    const save = [...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Add' && isVisible(el));
+    if (!save) throw new Error(`"Add" button not found at FAQ ${i + 1}`);
+    save.click();
+    added++;
+    await sleep(rand(450, 750));
+  }
+  return { label: 'FAQs', stats: [[String(added), 'FAQs added'], [passRate(checks), 'checks passed'], ['≤300', 'per answer']] };
+}
+
+function injectPage3() {
+  injectNicheBar();
+  const editor = document.querySelector('.ql-editor[contenteditable="true"]');
+  const toolbar = document.querySelector('.ql-toolbar');
+  if (editor && toolbar && !toolbar.dataset.faiDone) {
+    toolbar.dataset.faiDone = '1';
+    const btn = makeBtn('Write description', 'Gig description', (kw) => genDescription(kw));
+    btn.style.display = 'flex';
+    btn.style.width = 'fit-content';
+    btn.style.marginBottom = '8px';
+    toolbar.before(btn);
+  }
+  const faqHeading = findFaqHeading();
   if (faqHeading && !faqHeading.dataset.faiDone) {
     faqHeading.dataset.faiDone = '1';
-    const btn = makeBtn('◆ Generate FAQs', async (kw) => {
-      setMsg('Generating FAQs…', 'info');
-      const concerns = [
-        'How long will my project take? (give a concrete timeline with a reason)',
-        'What if I need changes after delivery? (specific revision policy)',
-        'What do you need from me to get started? (exact requirements)',
-        'What exactly will I receive? (files, formats, source code, documentation etc.)',
-        'Have you done this before? (specific past experience, tools used, numbers if possible)',
-      ].sort(() => Math.random() - 0.5); // shuffle so questions don't always appear in the same order
-
-      const voiceStyle = pick([
-        'Sound confident and direct, short sentences.',
-        'Sound warm and conversational, like a seller who genuinely enjoys the work.',
-        'Sound efficient and no-nonsense, get straight to the specific facts.',
-        'Sound like an experienced expert who has answered this a hundred times, calm and matter-of-fact.',
-      ]);
-
-      const faqPrompt = `Write exactly 5 FAQs a real buyer would ask about a Fiverr gig for: ${kw}
-Think like a buyer with a specific concern — not a generic template writer.
-Cover these 5 real buyer concerns, in this order:
-1. ${concerns[0]}
-2. ${concerns[1]}
-3. ${concerns[2]}
-4. ${concerns[3]}
-5. ${concerns[4]}
-Return ONLY valid JSON: { "faqs": [ { "question": "...", "answer": "..." }, ... exactly 5 items ] }
-RULES:
-- NEVER mention email, phone, WhatsApp, Telegram, Skype, Discord, or PayPal, or invite communication/payment off-platform — Fiverr TOS violation.
-- No unverifiable guarantees ("100% guaranteed," "#1," fake certifications) and no emojis or ALL-CAPS.
-- Questions: written as the buyer asking, casual and direct (e.g. "How long does it take?", "What do I get?").
-- Answers: confident, personal, first-person. 2 sentences max. 180-260 chars. Use real specifics — tool names, day counts, file types, numbers. Sound like a real seller, not a template.
-- Do not repeat the exact service phrase "${kw}" in every answer — use "it", "the project", "this", or a synonym in most answers. At most 1 of the 5 answers should restate the exact phrase.
-- BAD answer: "I will deliver high-quality results in a timely manner." GOOD answer: "Most projects take 3-5 days. I'll send you the full source code, manifest, and a setup guide."
-- ${voiceStyle}
-- Avoid reusing the most predictable phrasing — vary sentence structure and word choice so this doesn't read like a template filled in with different nouns.${HUMAN_VOICE}
-JSON only, no markdown.`;
-
-      async function generateFaqs() {
-        const raw = await ask(`Keywords: ${kw}`, faqPrompt, 0.95, { schema: FAI_SCHEMAS.faqs });
-        const parsed = parseJSON(raw);
-        const arr = Array.isArray(parsed) ? parsed : parsed?.faqs || parseJSON(raw, 'array');
-        return Array.isArray(arr) && arr.length ? arr : null;
-      }
-
-      let faqs = await generateFaqs();
-      if (!faqs) {
-        setMsg('Retrying FAQ generation…', 'info');
-        faqs = await generateFaqs();
-      }
-      if (!faqs) throw new Error('Could not parse FAQs — try again');
-
-      function findAddFaqBtn() {
-        return [...document.querySelectorAll('a, button, span')]
-          .find(el => /^\+?\s*Add FAQ$/i.test(el.textContent.trim()) && isVisible(el));
-      }
-
-      for (let i = 0; i < Math.min(faqs.length, 5); i++) {
-        if (_faiStop) break;
-        setMsg(`Adding FAQ ${i + 1}/5…`, 'info');
-
-        // Wait for form to be closed first (from previous Add click)
-        await waitGone('input[placeholder*="Add a Question" i]', 3000);
-        await sleep(rand(300, 500));
-
-        // Click "+ Add FAQ" to open the form
-        const addBtn = findAddFaqBtn();
-        if (!addBtn) { setMsg(`"+ Add FAQ" not found at entry ${i + 1}`, 'error'); break; }
-        addBtn.click();
-
-        // Wait for form inputs to appear
-        const qEl = await waitFor('input[placeholder*="Add a Question" i]', 5000);
-        const aEl = await waitFor('textarea[placeholder*="Add an Answer" i]', 5000);
-        if (!qEl || !aEl) { setMsg(`FAQ form didn't open at entry ${i + 1}`, 'error'); break; }
-
-        await sleep(rand(200, 400));
-        await humanType(qEl, faqs[i].question);
-        await humanDelay();
-        await humanType(aEl, faqs[i].answer.slice(0, 265));
-        await humanDelay();
-
-        // Click "Add" to save
-        const saveBtn = [...document.querySelectorAll('button')]
-          .find(el => el.textContent.trim() === 'Add' && isVisible(el));
-        if (!saveBtn) { setMsg(`"Add" button not found at FAQ ${i + 1}`, 'error'); break; }
-        saveBtn.click();
-        await sleep(rand(500, 800));
-      }
-      setMsg('All 5 FAQs added!', 'success');
-    });
-    faqHeading.after(btn);
+    faqHeading.after(makeBtn('Write 5 FAQs', 'FAQs', (kw) => genFaqs(kw)));
   }
 }
 
 // ── Page 4: Requirements ─────────────────────────────────────────────────────
 
+async function genRequirements(kw) {
+  const { value: reqs, checks } = await writeField('requirements', kw, {
+    schema: FAI_SCHEMAS.requirements,
+    maxTokens: 1800,
+    task: `Write 3 questions the buyer answers when they place an order for this gig.
+Return JSON: { "requirements": [ { "question": "...", "required": true } ] }
+1) project details/specs (required), 2) technical preferences, access or files needed (required), 3) timeline or anything extra (optional). Specific to this service, not generic.`,
+    extract: (x) => {
+      const a = Array.isArray(x) ? x : x?.requirements;
+      return Array.isArray(a) && a.length ? a : null;
+    },
+  });
+
+  let added = 0;
+  for (let i = 0; i < reqs.length; i++) {
+    if (_faiStop) break;
+    if (i > 0) {
+      await waitGone('textarea[placeholder*="Request necessary details" i]', 4000);
+      await sleep(rand(300, 500));
+      const addBtn = [...document.querySelectorAll('button, a, span')]
+        .find(el => /add (a )?question/i.test(el.textContent.trim()) && isVisible(el));
+      if (!addBtn) throw new Error(`"Add question" button not found at question ${i + 1}`);
+      addBtn.click();
+      await sleep(rand(400, 700));
+    }
+    const textarea = await waitFor('textarea[placeholder*="Request necessary details" i]', 5000);
+    if (!textarea) throw new Error(`Requirement form not found at question ${i + 1}`);
+    const lim = FAI_FIELDS.liveLimit(textarea, FAI_FIELDS.SPECS.requirements.max);
+    await typeIntoField(textarea, FAI_FIELDS.clamp(reqs[i].question, lim), `Question ${i + 1}`, lim);
+    await humanDelay();
+    if (reqs[i].required) {
+      const checkbox = document.querySelector('input[type="checkbox"]');
+      if (checkbox && !checkbox.checked) { checkbox.click(); await sleep(rand(150, 300)); }
+    }
+    const save = [...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'Add' && isVisible(el));
+    if (!save) throw new Error(`"Add" button not found at question ${i + 1}`);
+    save.click();
+    added++;
+    await sleep(rand(500, 800));
+  }
+  return { label: 'Requirements', stats: [[String(added), 'questions added'], [passRate(checks), 'checks passed'], ['2', 'marked required']] };
+}
+
 function injectPage4() {
   injectNicheBar();
-  // Detect by the requirements textarea placeholder
   const reqTextarea = document.querySelector('textarea[placeholder*="Request necessary details" i]');
   const heading = [...document.querySelectorAll('h2,h3,h4,p,div,span')]
     .find(el => el.children.length === 0 && /your questions/i.test(el.textContent.trim()));
-
   const anchor = heading || reqTextarea;
   if (!anchor || anchor.dataset.faiDone) return;
   anchor.dataset.faiDone = '1';
-
-  const btn = makeBtn('◆ Generate Requirements', async (kw) => {
-    setMsg('Generating requirements…', 'info');
-    const raw = await ask(`Keywords: ${kw}`,
-      `Write 3 buyer requirement questions for a Fiverr gig about: ${kw}
-These are questions the seller asks the buyer when they place an order.
-Return ONLY valid JSON: { "requirements": [ { "question": "...", "required": true }, ... exactly 3 items ] }
-Rules:
-- Each question under 380 characters
-- Ask for: 1) project specs/details, 2) technical preferences/requirements, 3) timeline or extra info
-- Be specific to the gig type
-- required: true for essential info, false for optional
-JSON only.`,
-      undefined, { schema: FAI_SCHEMAS.requirements }
-    );
-
-    const parsedReqs = parseJSON(raw);
-    const reqs = Array.isArray(parsedReqs) ? parsedReqs : parsedReqs?.requirements || parseJSON(raw, 'array');
-    if (!Array.isArray(reqs) || !reqs.length) throw new Error('Could not parse requirements — try again');
-
-    for (let i = 0; i < reqs.length; i++) {
-      if (_faiStop) break;
-      setMsg(`Adding requirement ${i + 1}/${reqs.length}…`, 'info');
-
-      if (i > 0) {
-        await waitGone('textarea[placeholder*="Request necessary details" i]', 4000);
-        await sleep(rand(300, 500));
-
-        const addBtn = [...document.querySelectorAll('button, a, span')]
-          .find(el => /add (a )?question/i.test(el.textContent.trim()) && isVisible(el));
-        if (!addBtn) { setMsg(`"Add Question" button not found at req ${i + 1}`, 'error'); break; }
-        addBtn.click();
-        await sleep(rand(400, 700));
-      }
-
-      const textarea = await waitFor('textarea[placeholder*="Request necessary details" i]', 5000);
-      if (!textarea) { setMsg(`Requirement form not found at entry ${i + 1}`, 'error'); break; }
-
-      await sleep(rand(150, 300));
-      await humanType(textarea, reqs[i].question.slice(0, 380));
-      await humanDelay();
-
-      // Check "Required" if needed
-      if (reqs[i].required) {
-        const checkbox = document.querySelector('input[type="checkbox"]');
-        if (checkbox && !checkbox.checked) {
-          checkbox.click();
-          await sleep(rand(150, 300));
-        }
-      }
-
-      // Click "Add" to save
-      const saveBtn = [...document.querySelectorAll('button')]
-        .find(el => el.textContent.trim() === 'Add' && isVisible(el));
-      if (!saveBtn) { setMsg(`"Add" button not found at req ${i + 1}`, 'error'); break; }
-      saveBtn.click();
-      await sleep(rand(500, 800));
-    }
-    setMsg('Requirements added!', 'success');
-  });
-
+  const btn = makeBtn('Write requirements', 'Requirements', (kw) => genRequirements(kw));
   if (heading) heading.after(btn);
   else reqTextarea.closest('div')?.before(btn);
 }
@@ -1579,8 +1717,9 @@ JSON only, no markdown.`,
     return buildPrompt(d, bg, accent, logoLines) + ctrNote;
   }
 
-  const promptBtn = makeBtn('◆ Generate Image Prompt', async (kw, setStatus) => {
-    setStatus('⟳ Writing image prompt…');
+  const promptBtn = makeBtn('Write image prompt', 'Thumbnail prompt', async (kw, setStatus) => {
+    const strategy = await getStrategy(kw);
+    Studio.writing('Designing the thumbnail', strategy);
     const prompt = await craftImagePrompt(kw);
     try {
       await navigator.clipboard.writeText(prompt);
@@ -1589,7 +1728,8 @@ JSON only, no markdown.`,
       // Clipboard blocked — fall back to showing it in a prompt dialog for manual copy
       window.prompt('Copy this prompt (Cmd/Ctrl+C):', prompt);
     }
-    await sleep(1800);
+    await sleep(300);
+    return { label: 'Thumbnail prompt', stats: [['1280×769', 'image size'], [`${prompt.length}`, 'prompt characters'], ['Copied', 'to clipboard']], note: 'Paste it into any image tool, then upload up to 3 images.' };
   });
 
   if (heading) heading.after(promptBtn);
@@ -1871,7 +2011,6 @@ function injectAbout() {
     .find(el => /^about$/i.test(el.textContent.trim()));
   if (!heading || heading.dataset.faiDone) return;
 
-  // Walk up ancestors to find the section containing a textarea
   let textarea = null;
   let node = heading.parentElement;
   for (let i = 0; i < 8 && node; i++) {
@@ -1882,18 +2021,21 @@ function injectAbout() {
   if (!textarea) return;
 
   heading.dataset.faiDone = '1';
-  const btn = makeBtn('◆ Generate About', async (kw, setStatus) => {
-    setStatus('⟳ Generating bio…');
+  const btn = makeBtn('Write About', 'Profile About', async (kw) => {
     const p = await getProfile();
     const ctx = [p.faiName && `Name: ${p.faiName}`, p.faiYears && `${p.faiYears} years experience`, p.faiCountry && `Based in ${p.faiCountry}`].filter(Boolean).join(', ');
-    const text = await ask(`Niche: ${kw}`,
-      `Write a professional Fiverr seller "About" bio for a freelancer in: ${kw}.${ctx ? '\nFreelancer details: ' + ctx + '.' : ''}
-3-4 sentences. Mention experience, core skills from the niche, and what makes them stand out.
-End with a short CTA like "Message me to get started."
-Max 500 characters. Plain text only — no markdown, no bullet points, no line breaks.${HUMAN_VOICE}`
-    );
-    setStatus('⟳ Typing…');
-    await humanType(textarea, text.trim().slice(0, 500));
+    const limit = FAI_FIELDS.liveLimit(textarea, FAI_FIELDS.SPECS.about.max);
+    const { value, checks } = await writeField('about', kw, {
+      schema: FAI_SCHEMAS.about,
+      limit,
+      maxTokens: 1800,
+      task: `Write the seller's Fiverr profile "About" section as JSON: {"about": "..."}.${ctx ? `\nSeller details: ${ctx}.` : ''}
+3-5 sentences: what they do and for whom, core skills and tools from the plan, how they work, and a short closing line inviting a message on Fiverr. Plain text, no line breaks, no bullet points.`,
+      extract: (d) => (d?.about ? String(d.about).replace(/\s*\n+\s*/g, ' ').replace(/\.(?=[A-Za-z])/g, '. ').trim() : null),
+    });
+    const text = FAI_FIELDS.clamp(value, limit);
+    await typeIntoField(textarea, text, 'About section', limit, FAI_FIELDS.SPECS.about.sweet);
+    return { label: 'About', stats: [[`${text.length}/${limit}`, 'characters'], [passRate(checks), 'checks passed']], target: textarea };
   });
   heading.after(btn);
 }
@@ -1919,21 +2061,15 @@ function injectWorkExp() {
     setStatus('⟳ Generating entry…');
     const p = await getProfile();
     const ctx = [p.faiName && `Name: ${p.faiName}`, p.faiYears && `${p.faiYears} years experience`, p.faiCountry && `Based in ${p.faiCountry}`].filter(Boolean).join(', ');
-    const raw = await ask(`Niche: ${kw}`,
-      `Create one realistic freelance work experience entry for a freelancer specialising in: ${kw}.${ctx ? '\nFreelancer: ' + ctx + '.' : ''}
-Niche: ${kw}
-Return ONLY valid JSON:
-{
-  "title": "Job title relevant to the niche",
-  "company": "Pick ONE company from this list that fits best as the platform or employer — do NOT default to the first item, pick whichever suits the niche: ${companyStr}",
-  "currentlyWorking": true,
-  "description": "3-4 sentences describing what you built, the technologies/tools used, the problems solved, and the outcomes. 400-550 chars. No markdown. Do NOT mention ratings, star ratings, prices, earnings, client counts, percentages, or platform metrics."
-}${HUMAN_VOICE}
-JSON only.`,
-      undefined, { schema: FAI_SCHEMAS.workExp }
-    );
-    const exp = parseJSON(raw);
-    if (!exp?.title) throw new Error('Parse failed — try again');
+    const { value: exp } = await writeField('workExp', kw, {
+      schema: FAI_SCHEMAS.workExp,
+      maxTokens: 1800,
+      task: `Create one realistic freelance work experience entry for this seller.${ctx ? `\nFreelancer: ${ctx}.` : ''}
+Return JSON: { "title": "job title fitting the niche", "company": "ONE company from this list that fits best (don't just take the first): ${companyStr}", "currentlyWorking": true, "description": "380-540 characters, 3-4 sentences: what was built, tools used, problems solved, outcomes" }
+Never mention ratings, star ratings, prices, earnings, client counts or percentages.`,
+      extract: (d) => (d?.title && d?.description ? d : null),
+    });
+    exp.description = FAI_FIELDS.clamp(exp.description, 550);
 
     // Ensure company is actually in the fetched list
     const match = companyList.find(c => c.toLowerCase() === exp.company?.toLowerCase())
@@ -1952,7 +2088,7 @@ JSON only.`,
     await sleep(rand(400, 600));
 
     setStatus('⟳ Filling title…');
-    await humanType(titleInput, exp.title);
+    await typeIntoField(titleInput, exp.title, 'Job title');
     await humanDelay();
 
     // Employment type → click dropdown, pick "Freelance"
@@ -2129,7 +2265,7 @@ JSON only.`,
     setStatus('⟳ Filling description…');
     const descEl = [...document.querySelectorAll('textarea')]
       .find(t => isVisible(t) && /job history|achievements/i.test(t.placeholder));
-    if (descEl) { await humanType(descEl, exp.description.slice(0, 600)); await humanDelay(); }
+    if (descEl) { await typeIntoField(descEl, exp.description, 'Job description', 550, FAI_FIELDS.SPECS.workExp.sweet); await humanDelay(); }
 
     setStatus('⟳ Saving…');
     const saveBtn = [...document.querySelectorAll('button')]
@@ -2172,7 +2308,10 @@ Return ONLY JSON: {"skills": [exactly 6 strings copied verbatim from the list ab
 Short phrases (1-3 words). Return ONLY JSON, e.g.:
 {"skills": ["Python automation", "Algorithmic trading", "Trading bot", "Forex trading", "Bot development", "MT4 expert advisor"]}`;
 
-    const skillRaw = await ask(`Niche: ${kw}`, prompt, undefined, { schema: FAI_SCHEMAS.skills });
+    const strategy = await getStrategy(kw);
+    Studio.writing('Picking skills from Fiverr’s list', strategy);
+    const skillRaw = await ask(`Niche: ${kw}`, prompt + planBlock(strategy), undefined, { schema: FAI_SCHEMAS.skills });
+    Studio.stage('type', 'Adding skills on Fiverr');
     const parsedSkills = parseJSON(skillRaw);
     let skillsToAdd = Array.isArray(parsedSkills) ? parsedSkills : parsedSkills?.skills || parseJSON(skillRaw, 'array') || [];
     skillsToAdd = skillsToAdd.filter(Boolean).slice(0, 6);

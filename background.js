@@ -1,51 +1,34 @@
 // ─────────────────────────────────────────────────────────────────────────
-// Brainbox Gig AI — background service worker
+// Brainbox Gig AI — background service worker (Groq only)
 //
 // Owner: Brainbox Ecom Lab
 //
 // Security notes ("no API leaks"):
-//   - Keys live ONLY in chrome.storage.sync / chrome.storage.local, which
-//     Chrome encrypts at rest and syncs only to the user's own signed-in
-//     Chrome profile. They are never written to any Brainbox server,
-//     analytics endpoint, or third-party domain.
-//   - This file is the ONLY place network requests are made. It only ever
-//     talks to api.anthropic.com and api.groq.com — the two hosts declared
-//     in manifest.json. There is no telemetry, no logging service, and no
-//     "phone home" call anywhere in this codebase. The usage counter below
-//     is stored locally and never leaves the browser.
-//   - Keys are never included in console.log output.
+//   - Keys live ONLY in chrome.storage.sync, which syncs only to the user's
+//     own signed-in browser profile. They are never sent anywhere except
+//     api.groq.com, the single AI host declared in manifest.json.
+//   - This file is the ONLY place AI requests are made. No telemetry, no
+//     logging service, no "phone home". The usage counter is local only.
+//   - Keys are never included in console output.
 //
-// v4 efficiency changes (see README "What changed in v4"):
-//   - anthropic-version 2026-10-21. That version removes temperature/top_p/
-//     top_k entirely — this file already never sent them to Claude.
-//   - Per-task `effort` (output_config.effort): short copy runs at "low",
-//     long structured copy at "medium". Sonnet 5.5 defaults to "high",
-//     which spent most of each request thinking about a 60-char title.
-//   - Structured outputs: JSON tasks send a schema, so responses are always
-//     valid JSON and the old parse-fail → retry round-trip is gone.
-//   - Real failover: a Claude 5xx/529 or timeout now falls through to Groq
-//     instead of surfacing an error while a working Groq key sat unused.
-//   - Groq 429s honour retry-after once (short waits only) before rotating.
-//   - Market research uses web_search with dynamic filtering, is capped at
-//     a few searches, and is cached per niche for 6 hours.
+// Three ways in:
+//   AI_REQUEST        one-shot generation; supports strict JSON schemas.
+//   port "fai-stream" streamed generation. Sends reasoning deltas as they
+//                     arrive so the page can show the model thinking live.
+//   MARKET_RESEARCH   Groq browser_search on GPT-OSS, cached 6h per niche.
 // ─────────────────────────────────────────────────────────────────────────
 
 if (typeof FAI_MODELS === 'undefined' && typeof importScripts === 'function') {
   importScripts('models.js'); // Chrome service worker; Firefox loads it via manifest "scripts"
 }
 
-const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
-const ANTHROPIC_VERSION = '2026-10-21';
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-
-const REQUEST_TIMEOUT_MS = 60_000;
-const RESEARCH_TIMEOUT_MS = 90_000;
+const REQUEST_TIMEOUT_MS = 90_000;
 const RESEARCH_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_RETRY_AFTER_S = 8;
-
-// Effort is supported on every Claude model the popup offers except the
-// legacy Haiku 4.5 ID, which a user may still have saved.
-const NO_EFFORT_MODELS = /haiku-4-5/;
+// Free-tier limits are per minute, so a 429 usually clears within seconds.
+// Wait it out (rotating keys first) rather than failing the click.
+const MAX_RETRY_AFTER_S = 25;
+const RESEARCH_MODEL = 'openai/gpt-oss-120b'; // browser_search needs GPT-OSS
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   switch (msg.type) {
@@ -53,310 +36,242 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'GROQ_REQUEST': // legacy name, kept for cached older content scripts
       handleAIRequest(msg.payload).then(sendResponse).catch(err => sendResponse({ error: err.message }));
       return true;
-
     case 'MARKET_RESEARCH':
       handleMarketResearch(msg.payload).then(sendResponse).catch(() => sendResponse({ result: '' }));
       return true;
-
     case 'GET_USAGE':
       getUsage().then(sendResponse);
       return true;
   }
 });
 
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'fai-stream') return;
+  let ctrl = null;
+  port.onDisconnect.addListener(() => ctrl?.abort());
+  port.onMessage.addListener(async (msg) => {
+    if (msg.type !== 'START') return;
+    ctrl = new AbortController();
+    try {
+      const out = await streamGroq(msg.payload, ctrl.signal, (kind, delta) => port.postMessage({ type: kind, delta }));
+      port.postMessage({ type: 'done', text: out.text, reasoning: out.reasoning });
+    } catch (e) {
+      try { port.postMessage({ type: 'error', error: e.message }); } catch {}
+    }
+  });
+});
+
 // ── Settings ────────────────────────────────────────────────────────────
 
 function getSettings() {
   return new Promise(r => chrome.storage.sync.get(
-    ['anthropicKeys', 'anthropicApiKey', 'groqKeys', 'groqApiKey',
-     'provider', 'model', 'groqModel', 'temperature'],
+    ['groqKeys', 'groqApiKey', 'groqModel', 'temperature', 'thinkingDepth'],
     (stored) => {
-      // Upgrade retired/superseded model IDs once, in place.
-      const fixes = {};
-      const claude = faiResolveModel('claude', stored.model);
       const groq = faiResolveModel('groq', stored.groqModel);
-      if (stored.model && claude !== stored.model) fixes.model = claude;
-      if (stored.groqModel && groq !== stored.groqModel) fixes.groqModel = groq;
-      if (Object.keys(fixes).length) chrome.storage.sync.set(fixes);
-      r({ ...stored, model: claude, groqModel: groq });
+      if (stored.groqModel && groq !== stored.groqModel) chrome.storage.sync.set({ groqModel: groq });
+      const keys = (stored.groqKeys || (stored.groqApiKey ? [stored.groqApiKey] : [])).filter(Boolean);
+      r({ ...stored, groqModel: groq, keys, thinkingDepth: stored.thinkingDepth || 'balanced' });
     }
   ));
 }
 
-function keyList(arrKey, singleKey, stored) {
-  const arr = stored[arrKey] || (stored[singleKey] ? [stored[singleKey]] : []);
-  return arr.filter(Boolean);
+const noKeyError = () => new Error('No Groq key yet. Open the extension popup → AI tab and paste a free Groq key.');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ── Request building ────────────────────────────────────────────────────
+
+// reasoning: 'low' | 'medium' | 'high'. GPT-OSS returns its reasoning in
+// message.reasoning (include_reasoning); Qwen 3.8 does with
+// reasoning_format "parsed". The two parameters can't be combined.
+function reasoningParams(model, level, show) {
+  if (/gpt-oss/i.test(model)) return { reasoning_effort: level || 'low', include_reasoning: !!show };
+  if (/qwen/i.test(model)) {
+    if (!level || level === 'none') return { reasoning_effort: 'none' };
+    return { reasoning_effort: level, reasoning_format: show ? 'parsed' : 'hidden' };
+  }
+  return {};
 }
 
-// Turns a 0.0–1.0 "temperature" intent into a plain-English instruction,
-// since Claude does not accept the numeric sampling parameter.
-function creativityHint(temperature) {
-  if (temperature === undefined || temperature === null) return '';
-  if (temperature >= 0.75) return '\n\nVary your wording, structure, and specific phrasing from anything you may have generated before for this niche — favor a fresh, creative angle over a safe/generic one.';
-  if (temperature <= 0.35) return '\n\nBe precise, literal, and consistent. Prefer the most direct, unambiguous phrasing over creative variation.';
-  return '';
+function buildBody(p, settings, extra = {}) {
+  const model = p.model || settings.groqModel;
+  const body = {
+    model,
+    temperature: p.temperature ?? settings.temperature ?? 0.7,
+    // Groq counts prompt + max_tokens (the ceiling) against the per-minute
+    // budget up front, so this is sized per task rather than set huge.
+    max_tokens: p.maxTokens || 3000,
+    ...reasoningParams(model, p.reasoning || p.effort, p.showReasoning),
+    // Groq's reasoning-model guidance: put every instruction in the user
+    // message rather than a system prompt.
+    messages: [{ role: 'user', content: p.systemPrompt ? `${p.systemPrompt}\n\n---\n${p.prompt}` : p.prompt }],
+    ...extra,
+  };
+  if (p.schema) {
+    body.response_format = { type: 'json_schema', json_schema: { name: p.schema.name, strict: true, schema: p.schema.schema } };
+  }
+  return body;
 }
 
-// ── HTTP helpers ────────────────────────────────────────────────────────
+// ── HTTP with key rotation + rate-limit waits ───────────────────────────
 
-async function postJSON(url, headers, body, timeoutMs) {
+async function groqFetch(key, body, signal) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort);
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(url, {
+    return await fetch(GROQ_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
   } catch (e) {
-    // Network failure or timeout — the caller treats this as "try the next key/provider".
+    if (signal?.aborted) throw new Error('Stopped');
     return { ok: false, status: e.name === 'AbortError' ? 408 : 0, headers: new Headers(), json: async () => ({}) };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
-// Statuses that mean "this key/provider can't serve right now" — rotate or
-// fall back rather than failing the user's click.
-const RETRYABLE = new Set([0, 401, 403, 408, 429, 500, 502, 503, 504, 529]);
+const ROTATE = new Set([0, 401, 403, 408, 429, 500, 502, 503, 504]);
 
-async function errorMessage(res, provider) {
+async function errorMessage(res) {
   const err = await res.json().catch(() => ({}));
-  return err?.error?.message || `${provider} API error ${res.status}`;
+  const msg = err?.error?.message || `Groq error ${res.status}`;
+  if (res.status === 401) return 'Your Groq key was rejected. Check it in the popup → AI tab.';
+  return msg;
 }
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Tries every key; on an all-keys rate limit, waits the shortest
+// retry-after once and tries again. Returns the successful Response.
+async function sendWithRotation(keys, body, signal, onWait) {
+  if (!keys.length) throw noKeyError();
+  let schemaDropped = false;
+  for (let round = 0; round < 2; round++) {
+    let shortestWait = Infinity;
+    let lastRes = null;
+    for (const key of keys) {
+      let res = await groqFetch(key, body, signal);
+      if (res.status === 400 && body.response_format && !schemaDropped) {
+        // Model without strict schema support — retry as plain text.
+        const msg = await errorMessage(res);
+        if (/response_format|json_schema|schema/i.test(msg)) {
+          delete body.response_format;
+          schemaDropped = true;
+          res = await groqFetch(key, body, signal);
+        } else {
+          throw new Error(msg);
+        }
+      }
+      if (res.ok) return res;
+      lastRes = res;
+      if (res.status === 429) {
+        const w = parseFloat(res.headers.get('retry-after') || '');
+        if (w > 0) shortestWait = Math.min(shortestWait, w);
+        else shortestWait = Math.min(shortestWait, 6);
+      }
+      if (!ROTATE.has(res.status)) throw new Error(await errorMessage(res));
+    }
+    if (round === 0 && shortestWait <= MAX_RETRY_AFTER_S) {
+      onWait?.(Math.ceil(shortestWait));
+      await sleep(shortestWait * 1000 + 300);
+      continue;
+    }
+    if (lastRes?.status === 429) throw new Error('Groq\'s free per-minute limit is used up. Wait a minute, or add a backup key from a second Groq account.');
+    if (lastRes?.status === 408 || lastRes?.status === 0) throw new Error('Groq didn\'t respond in time. Check your connection and try again.');
+    throw new Error(await errorMessage(lastRes));
+  }
+}
 
 // ── Usage counter (local only) ──────────────────────────────────────────
 
-async function recordUsage(provider, inTok = 0, outTok = 0, searches = 0) {
-  const today = new Date().toISOString().slice(0, 10);
+const today = () => new Date().toISOString().slice(0, 10);
+const emptyUsage = () => ({ day: today(), requests: 0, inTok: 0, outTok: 0, searches: 0, reasoningTok: 0 });
+
+async function recordUsage(u, searches = 0) {
   const { faiUsage } = await chrome.storage.local.get('faiUsage');
-  const u = (faiUsage && faiUsage.day === today) ? faiUsage : { day: today, requests: 0, inTok: 0, outTok: 0, searches: 0, byProvider: {} };
-  u.requests += 1;
-  u.inTok += inTok;
-  u.outTok += outTok;
-  u.searches += searches;
-  u.byProvider[provider] = (u.byProvider[provider] || 0) + 1;
-  await chrome.storage.local.set({ faiUsage: u });
+  const cur = (faiUsage && faiUsage.day === today()) ? faiUsage : emptyUsage();
+  cur.requests += 1;
+  cur.inTok += u?.prompt_tokens || 0;
+  cur.outTok += u?.completion_tokens || 0;
+  cur.reasoningTok = (cur.reasoningTok || 0) + (u?.completion_tokens_details?.reasoning_tokens || 0);
+  cur.searches += searches;
+  await chrome.storage.local.set({ faiUsage: cur });
 }
 
 async function getUsage() {
-  const today = new Date().toISOString().slice(0, 10);
   const { faiUsage } = await chrome.storage.local.get('faiUsage');
-  return (faiUsage && faiUsage.day === today) ? faiUsage : { day: today, requests: 0, inTok: 0, outTok: 0, searches: 0, byProvider: {} };
+  return (faiUsage && faiUsage.day === today()) ? faiUsage : emptyUsage();
 }
 
-// ── Claude (Anthropic) ──────────────────────────────────────────────────
-
-function claudeHeaders(apiKey) {
-  return {
-    'x-api-key': apiKey,
-    'anthropic-version': ANTHROPIC_VERSION,
-    'anthropic-dangerous-direct-browser-access': 'true',
-  };
-}
-
-function buildClaudeBody({ prompt, systemPrompt, model, temperature, tools, maxTokens, effort, schema }) {
-  const finalModel = model || FAI_MODELS.claude.default;
-  const body = {
-    model: finalModel,
-    max_tokens: maxTokens || 4096,
-    messages: [{ role: 'user', content: prompt }],
-  };
-  const system = (systemPrompt || '') + creativityHint(temperature);
-  if (system) body.system = system;
-  if (tools && tools.length) body.tools = tools;
-
-  const outputConfig = {};
-  if (effort && !NO_EFFORT_MODELS.test(finalModel)) outputConfig.effort = effort;
-  if (schema) outputConfig.format = { type: 'json_schema', schema: schema.schema };
-  if (Object.keys(outputConfig).length) body.output_config = outputConfig;
-  return body;
-}
-
-// Returns {text} on success, null when the key/provider should be skipped,
-// and throws only for a genuine request error (bad input).
-async function callClaudeWithKey(apiKey, opts, timeoutMs = REQUEST_TIMEOUT_MS) {
-  let body = buildClaudeBody(opts);
-  let res = await postJSON(ANTHROPIC_URL, claudeHeaders(apiKey), body, timeoutMs);
-
-  // An older saved model, or an account without a feature, can 400 on the
-  // newer request options. Retry once with the plain request rather than
-  // failing — every caller still parses the text defensively.
-  if (res.status === 400 && body.output_config) {
-    const msg = await errorMessage(res, 'Claude');
-    if (/output_config|effort|json_schema|format|schema/i.test(msg)) {
-      body = buildClaudeBody({ ...opts, effort: undefined, schema: undefined });
-      res = await postJSON(ANTHROPIC_URL, claudeHeaders(apiKey), body, timeoutMs);
-    } else {
-      throw new Error(msg);
-    }
-  }
-
-  if (RETRYABLE.has(res.status)) return null;
-  if (!res.ok) throw new Error(await errorMessage(res, 'Claude'));
-
-  let data = await res.json();
-  const content = [...(data.content || [])];
-  let usage = { in: data.usage?.input_tokens || 0, out: data.usage?.output_tokens || 0, searches: data.usage?.server_tool_use?.web_search_requests || 0 };
-
-  // Long server-tool turns (web search) can pause; send the paused turn
-  // back unchanged to let it finish. Capped so a stuck turn can't loop.
-  for (let i = 0; i < 3 && data.stop_reason === 'pause_turn'; i++) {
-    const cont = { ...body, messages: [...body.messages, { role: 'assistant', content: data.content }] };
-    const r2 = await postJSON(ANTHROPIC_URL, claudeHeaders(apiKey), cont, timeoutMs);
-    if (!r2.ok) break;
-    data = await r2.json();
-    content.push(...(data.content || []));
-    usage.in += data.usage?.input_tokens || 0;
-    usage.out += data.usage?.output_tokens || 0;
-    usage.searches += data.usage?.server_tool_use?.web_search_requests || 0;
-  }
-
-  recordUsage('claude', usage.in, usage.out, usage.searches);
-
-  // Keep only "text" blocks — thinking, server_tool_use, search results and
-  // code-execution blocks are not meant to be shown to the user.
-  const text = content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
-  return { text };
-}
-
-async function callClaude(opts, keys) {
-  for (const key of keys) {
-    const result = await callClaudeWithKey(key, opts);
-    if (result !== null) return result;
-  }
-  return null;
-}
-
-// ── Groq (free fallback) ────────────────────────────────────────────────
-
-// GPT-OSS and Qwen are reasoning models; by default they spend a chunk of
-// max_tokens on hidden reasoning before answering, which used to truncate
-// long JSON. None of these tasks need heavy reasoning, so it's dialed down.
-function reasoningParamsFor(model) {
-  if (/gpt-oss/i.test(model || '')) return { reasoning_effort: 'low' };
-  if (/qwen/i.test(model || '')) return { reasoning_effort: 'none' };
-  return {};
-}
-
-function buildGroqBody({ prompt, systemPrompt, model, temperature, maxTokens, schema }) {
-  const finalModel = model || FAI_MODELS.groq.default;
-  const body = {
-    model: finalModel,
-    temperature: temperature ?? 0.7,
-    // Groq's free tier counts prompt_tokens + max_tokens (the requested
-    // ceiling) against the per-minute budget before the call runs, so this
-    // stays modest. 3000 covers the largest real completion.
-    max_tokens: maxTokens || 3000,
-    ...reasoningParamsFor(finalModel),
-    messages: [
-      { role: 'system', content: systemPrompt || '' },
-      { role: 'user', content: prompt },
-    ],
-  };
-  if (schema) {
-    body.response_format = {
-      type: 'json_schema',
-      json_schema: { name: schema.name, strict: true, schema: schema.schema },
-    };
-  }
-  return body;
-}
-
-async function callGroqWithKey(apiKey, opts, allowWait) {
-  const headers = { 'Authorization': `Bearer ${apiKey}` };
-  let body = buildGroqBody(opts);
-  let res = await postJSON(GROQ_URL, headers, body, REQUEST_TIMEOUT_MS);
-
-  if (res.status === 400 && body.response_format) {
-    // Model without strict schema support — retry as plain text.
-    body = buildGroqBody({ ...opts, schema: undefined });
-    res = await postJSON(GROQ_URL, headers, body, REQUEST_TIMEOUT_MS);
-  }
-
-  // Free-tier TPM limit: wait out a short retry-after once instead of
-  // immediately burning the next key or falling back to paid Claude.
-  if (res.status === 429 && allowWait) {
-    const wait = parseFloat(res.headers.get('retry-after') || '');
-    if (wait > 0 && wait <= MAX_RETRY_AFTER_S) {
-      await sleep(wait * 1000 + 250);
-      res = await postJSON(GROQ_URL, headers, body, REQUEST_TIMEOUT_MS);
-    }
-  }
-
-  if (RETRYABLE.has(res.status)) return null;
-  if (!res.ok) throw new Error(await errorMessage(res, 'Groq'));
-
-  const data = await res.json();
-  recordUsage('groq', data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
-  return { text: (data.choices?.[0]?.message?.content || '').trim() };
-}
-
-async function callGroq(opts, keys) {
-  for (let i = 0; i < keys.length; i++) {
-    // Only the last key waits on retry-after; earlier keys rotate immediately.
-    const result = await callGroqWithKey(keys[i], opts, i === keys.length - 1);
-    if (result !== null) return result;
-  }
-  return null;
-}
-
-// ── Text generation entry point (gig fields, bio, FAQs, CV, etc.) ──────
+// ── One-shot generation ─────────────────────────────────────────────────
 
 async function handleAIRequest(payload) {
-  const stored = await getSettings();
-  const provider = stored.provider || 'claude'; // 'claude' | 'groq'
-  const temperature = payload.temperature ?? stored.temperature;
-
-  const claudeKeys = keyList('anthropicKeys', 'anthropicApiKey', stored);
-  const groqKeys = keyList('groqKeys', 'groqApiKey', stored);
-  if (payload.apiKey && !groqKeys.includes(payload.apiKey)) groqKeys.push(payload.apiKey); // back-compat
-
-  if (!claudeKeys.length && !groqKeys.length) {
-    throw new Error('No API key set. Open the extension popup → AI tab and add a Claude and/or Groq key.');
-  }
-
-  const opts = {
-    prompt: payload.prompt,
-    systemPrompt: payload.systemPrompt,
-    temperature,
-    maxTokens: payload.maxTokens,
-    effort: payload.effort || 'low',
-    schema: payload.schema,
-  };
-
-  const order = payload.forceProvider ? [payload.forceProvider]
-    : provider === 'groq' ? ['groq', 'claude'] : ['claude', 'groq'];
-
-  let lastError = null;
-  for (const p of order) {
-    try {
-      if (p === 'claude' && claudeKeys.length) {
-        const r = await callClaude({ ...opts, model: stored.model }, claudeKeys);
-        if (r) return { result: r.text, provider: 'claude' };
-      }
-      if (p === 'groq' && groqKeys.length) {
-        const r = await callGroq({ ...opts, model: stored.groqModel }, groqKeys);
-        if (r) return { result: r.text, provider: 'groq' };
-      }
-    } catch (e) {
-      // A hard error from one provider shouldn't block the other.
-      lastError = e;
-    }
-  }
-
-  if (lastError) throw lastError;
-  throw new Error('All configured API keys were rate-limited or unreachable. Wait a moment, or add a backup key.');
+  const settings = await getSettings();
+  const body = buildBody(payload, settings);
+  const res = await sendWithRotation(settings.keys, body);
+  const data = await res.json();
+  recordUsage(data.usage || data.x_groq?.usage);
+  const msg = data.choices?.[0]?.message || {};
+  let text = (msg.content || '').trim();
+  // Qwen "raw" reasoning arrives inline — strip it from the answer.
+  text = text.replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
+  return { result: text, reasoning: msg.reasoning || '' };
 }
 
-// ── Live market research (Claude web_search) ────────────────────────────
-// A secondary, qualitative layer on top of content.js's first-party Fiverr
-// data (real ranking gigs, prices, autocomplete). This fills in buyer
-// sentiment, trending angles and seasonal context. Cached per niche so
-// clicking five Generate buttons costs one research call, not five.
+// ── Streamed generation (live thinking) ─────────────────────────────────
+
+async function streamGroq(payload, signal, emit) {
+  const settings = await getSettings();
+  const body = buildBody({ ...payload, showReasoning: true }, settings, { stream: true });
+  delete body.response_format; // structured outputs don't stream; the prompt asks for JSON instead
+  const res = await sendWithRotation(settings.keys, body, signal, s => emit('wait', String(s)));
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '', text = '', reasoning = '', usage = null, inThink = false;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      const l = line.trim();
+      if (!l.startsWith('data:')) continue;
+      const data = l.slice(5).trim();
+      if (data === '[DONE]') continue;
+      let chunk;
+      try { chunk = JSON.parse(data); } catch { continue; }
+      usage = chunk.usage || chunk.x_groq?.usage || usage;
+      const d = chunk.choices?.[0]?.delta || {};
+      if (d.reasoning) { reasoning += d.reasoning; emit('reasoning', d.reasoning); }
+      if (d.content) {
+        // Qwen may stream <think>…</think> inline; route it to reasoning.
+        let c = d.content;
+        if (c.includes('<think>')) { inThink = true; c = c.replace('<think>', ''); }
+        if (inThink) {
+          const end = c.indexOf('</think>');
+          const part = end === -1 ? c : c.slice(0, end);
+          reasoning += part; emit('reasoning', part);
+          if (end === -1) continue;
+          inThink = false; c = c.slice(end + 8);
+        }
+        if (c) { text += c; emit('content', c); }
+      }
+    }
+  }
+  recordUsage(usage);
+  return { text: text.trim(), reasoning };
+}
+
+// ── Live market research (Groq browser_search) ──────────────────────────
+// Qualitative layer on top of content.js's first-party Fiverr data: what
+// buyers ask for now, trending angles, price chatter. One call per niche
+// per 6 hours, however many Generate buttons are clicked.
 
 async function handleMarketResearch(payload) {
   const niche = (payload.niche || '').toLowerCase().trim();
@@ -365,39 +280,35 @@ async function handleMarketResearch(payload) {
     const cached = (await chrome.storage.local.get(cacheKey))[cacheKey];
     if (cached && Date.now() - cached.ts < RESEARCH_TTL_MS) return { result: cached.text, cached: true };
   }
+  const settings = await getSettings();
+  if (!settings.keys.length) return { result: '' };
 
-  const stored = await getSettings();
-  const claudeKeys = keyList('anthropicKeys', 'anthropicApiKey', stored);
-  if (!claudeKeys.length) return { result: '' }; // web search is Claude-only
-
-  const baseOpts = {
-    prompt: payload.prompt,
-    systemPrompt: payload.systemPrompt,
-    model: stored.model,
-    maxTokens: payload.maxTokens || 2048,
-    effort: 'low',
+  const body = {
+    model: RESEARCH_MODEL,
+    temperature: 0.3,
+    max_tokens: 1800,
+    reasoning_effort: 'low', // Groq's guidance: higher effort means much longer browsing
+    include_reasoning: false,
+    tools: [{ type: 'browser_search' }],
+    tool_choice: 'required',
+    messages: [{ role: 'user', content: payload.prompt }],
   };
-  // Newest tool version filters results in code before they reach the
-  // context window (fewer input tokens). Fall back to the basic tool for
-  // models without programmatic tool calling.
-  const toolVariants = [
-    [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3, response_inclusion: 'excluded' }],
-    [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
-  ];
-
-  for (const key of claudeKeys) {
-    for (const tools of toolVariants) {
-      try {
-        const result = await callClaudeWithKey(key, { ...baseOpts, tools }, RESEARCH_TIMEOUT_MS);
-        if (result === null) break; // key unusable — next key
-        if (niche && result.text) {
-          await chrome.storage.local.set({ [cacheKey]: { ts: Date.now(), text: result.text } });
-        }
-        return { result: result.text };
-      } catch {
-        // 400 on this tool variant — try the next variant.
-      }
-    }
+  try {
+    const res = await sendWithRotation(settings.keys, body);
+    const data = await res.json();
+    recordUsage(data.usage, 1);
+    // Strip citation markers like 【3†L4-L9】 the browser tool adds.
+    const text = (data.choices?.[0]?.message?.content || '').replace(/【[^】]*】/g, '').trim();
+    if (niche && text) await chrome.storage.local.set({ [cacheKey]: { ts: Date.now(), text } });
+    pruneResearchCache();
+    return { result: text };
+  } catch {
+    return { result: '' }; // optional enrichment — never block generation
   }
-  return { result: '' }; // optional enrichment — never block generation
+}
+
+async function pruneResearchCache() {
+  const all = await chrome.storage.local.get(null);
+  const stale = Object.keys(all).filter(k => k.startsWith('faiWebResearch:') && Date.now() - (all[k]?.ts || 0) > RESEARCH_TTL_MS);
+  if (stale.length) chrome.storage.local.remove(stale);
 }

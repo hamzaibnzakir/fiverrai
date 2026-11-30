@@ -1,245 +1,161 @@
 # Brainbox Gig AI
 
-A browser extension — **works in both Chrome and Firefox from the same build** — owned and operated by **Brainbox Ecom Lab**, that fills out your Fiverr gig pages and seller profile using **Claude** (Anthropic) or free **Groq** models with human-like typing — grounded in **live Fiverr market research** instead of guesswork.
-
-Originally forked from an open-source Groq-only autofill tool and substantially rebuilt: multi-provider AI backend, more human-sounding output, live pricing/ranking research, and a text-only (no third-party image API) thumbnail-prompt workflow.
+A browser extension — **works in Chrome and Firefox from the same build** — owned and operated by **Brainbox Ecom Lab**. It plans your Fiverr gig from live market research, writes every field to Fiverr's real limits using free **Groq** models, checks the result, and types it in while you watch it work.
 
 ![Chrome Extension](https://img.shields.io/badge/Chrome-Extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)
 ![Firefox Add-on](https://img.shields.io/badge/Firefox-Add--on-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-green?style=for-the-badge)
-![Claude](https://img.shields.io/badge/Claude-Sonnet%205.5-1B2430?style=for-the-badge)
-![Groq](https://img.shields.io/badge/Groq-Free%20Tier-orange?style=for-the-badge)
+![Groq](https://img.shields.io/badge/Groq-GPT--OSS%20120B-orange?style=for-the-badge)
 
 ---
 
 ## Is this safe for my Fiverr account?
 
-Confirmed by Brainbox Ecom Lab, plainly:
-
-- **It only fills in gig/profile fields on pages you're already viewing** — title, tags, description, packages, FAQs, bio. It types into the same fields you'd type into yourself, under your own logged-in session. It never navigates anywhere, never submits/publishes anything on its own, and never touches orders, messages, payments, or account settings — you always review and click Save/Publish yourself.
-- **There is no Brainbox-owned server.** This extension has no backend of its own — nothing "phones home" to Brainbox or anyone else. Check `manifest.json` yourself: the only hosts it's allowed to talk to are `fiverr.com` (to fill in fields and pull live market data, same-origin, under your session) and the two AI providers you personally configure with your own API keys (`api.anthropic.com` / `api.groq.com`, wherever the actual writing gets generated). That's it — no analytics, no telemetry, no third-party logging service, anywhere in the code.
-- **Your API keys stay on your machine** — stored only in your browser's own `chrome.storage`, never sent anywhere except directly to Anthropic/Groq to generate text.
-- The one Fiverr-side action beyond field-filling is the live market research step, which is a single same-origin fetch to Fiverr's own search results for your niche — functionally identical to you typing a search and hitting enter once. Nothing is scraped in bulk, nothing runs in a loop.
-
-See [Security / No API Leaks](#security--no-api-leaks) further down for the full technical breakdown.
+- **It only fills fields on pages you're already viewing.** It types into the same boxes you would, under your own session. It never navigates, never publishes, and never touches orders, messages, payments or settings. You review and click Save yourself.
+- **There is no Brainbox server.** `manifest.json` allows exactly two hosts: `fiverr.com` (filling fields, same-origin market research) and `api.groq.com` (writing). No analytics, no telemetry.
+- **Your Groq key stays in your browser** (`chrome.storage.sync`) and is only ever sent to Groq.
+- **Every field is checked for things that get gigs removed** — contact details, off-platform links, emojis, unverifiable guarantees — before anything is typed.
 
 ---
 
-## What changed in v4 (November 2026)
+## What's new in v5
 
-**Fixed**
-- **Qwen 3.6 27B stopped working** — Groq shut it down on 2026-09-14. It's replaced by `qwen/qwen3.8-27b`, and anyone who had it saved is moved over automatically.
-- **Claude outages no longer block you.** A Claude 5xx/529, timeout or network error now falls through to Groq. Before, it showed an error even when a working Groq key was configured.
-- **The network hook can't be blocked by Fiverr's CSP.** The fetch/XHR listener used for skills, companies and autocomplete moved from an injected inline `<script>` to `page-hook.js`, registered with `"world": "MAIN"`. It stays dormant until a feature switches it on for 30 seconds.
-- **Claude web research is actually wired in.** `handleMarketResearch` existed but nothing called it.
+**Groq only.** Claude has been removed. Everything runs on Groq's free tier: GPT-OSS 120B (default, shows its reasoning), GPT-OSS 20B (fastest) or Qwen 3.8 27B (preview). Up to 3 keys rotate automatically, and short rate-limit pauses are waited out instead of failing.
 
-**Faster and cheaper**
-- **Current models:** Claude Sonnet 5.5 (default), Haiku 5.5, Opus 5.5. Saved Sonnet 5 / Opus 4.8 / Haiku 4.5 choices are upgraded once.
-- **Per-task effort.** Short copy (title, tags, FAQs, bio) runs at `low`, long structured copy (description, packages, CV) at `medium`. Sonnet 5.5 defaults to `high`, which spent most of each request thinking about a 60-character title.
-- **Structured outputs** on every JSON task (Claude `output_config.format`, Groq strict `json_schema`). Responses are always valid JSON, so the parse-fail → retry round-trip is gone. Schemas live in `schemas.js`.
-- **Groq rate limits:** a short `retry-after` (≤ 8s) is waited out once on the last key, instead of failing over to paid Claude straight away.
-- **Web insights** use `web_search_20260318` (dynamic filtering, fewer input tokens), max 3 searches, cached 6 hours per niche — five Generate clicks cost one research call. Falls back to the basic search tool on models that need it.
-- **Fast typing mode** (popup → Profile → Typing speed) fills fields almost instantly; Natural keeps the human pace.
-- **Editor-only scanning:** the DOM observer no longer re-scans on every Fiverr page, only gig and profile editors.
-- `anthropic-version: 2026-10-21`, 60s request timeouts, `pause_turn` handling for long searches.
+**It thinks before it writes.** Every gig now goes through five stages:
 
-**Redesigned**
-- New popup: light theme with a dark-mode mirror, a readiness strip (which keys are set, which research is on, today's run count), segmented tabs, backup keys tucked away, model lists generated from `models.js`, and a local-only usage summary.
-- On-page buttons show running / done / error states, the niche bar was rebuilt, and a status pill (bottom-right) reports progress and errors that used to be swallowed.
+1. **Research** — real ranking gigs, prices and Fiverr's own search suggestions for the niche, plus a Groq web search on current buyer demand (once per niche every 6 hours).
+2. **Think** — one planning call per niche. The model reasons about who buys this, the exact words they search, where competitors are generic, what buyers worry about, and how to price three tiers against the real market. It settles on a plan: buyer, primary keyword, secondary keywords, angle, proof points, tone, tier scope, price anchors and phrases to avoid. Thinking depth is adjustable (Quick / Balanced / Deep).
+3. **Write** — each field is written to that same plan, so title, tags, packages, description and FAQs all agree, with that field's Fiverr rules and a strict JSON schema.
+4. **Check** — the output is validated against the field spec below. Anything that fails goes back for one targeted revision; anything still over a hard limit is trimmed on a word boundary.
+5. **Type** — typed into Fiverr with a live character meter.
 
----
+**Every gig box, prebuilt.** `fields.js` holds the researched limits, sweet spots and checks for each field. At runtime the extension also reads each field's real limit off the page (`maxlength` or Fiverr's "12/80" counter), and that wins, so a Fiverr change can't make it overflow.
 
-## Earlier changes (v3)
+| Field | Limit | Aims for | Checks include |
+|---|---|---|---|
+| Title | 80 incl. "I will " → 74 | 45–68 | keyword in first 4 words, no & / " + |
+| Search tags | 5 × 20 characters | 5 different searches | lowercase, no duplicates |
+| Package name | 35 (no published limit; page value wins) | short, distinct | not Basic/Standard/Premium |
+| Package description | 100 | 70–98 | leads with the deliverable, prices rise, min $5 |
+| Description | 1,200 | 1,000–1,180 | keyword early and ≤ 2×, no word 4+ times |
+| FAQ | question 70, answer 300, up to 10 | 5 FAQs, 160–260 answers | specific answers |
+| Requirement question | 200 | 3 questions | first two required |
+| Profile About | 600 | 380–580 | space after every full stop, no URLs |
+| Work experience | 550 | 380–540 | no ratings, earnings or percentages |
 
-| Feature | Before | Now |
-|---|---|---|
-| AI backend | Groq only | **Claude (primary)** with automatic fallback to **Groq (free)** — set your preferred order in the popup |
-| Writing quality | Templated, AI-sounding | **Human-voice prompts** (bans AI clichés, varies rhythm) + realistic typing simulation |
-| **Pricing & keywords** | **Guessed by the LLM** — same rough price bands and made-up "trending" tags for every gig | **Live Market Research** — before generating, the extension pulls Fiverr's own current search results for your niche (real prices, real ranking titles, real recurring tags) and grounds title/tags/packages/description in that data. Runs automatically, shows a live status ("⟳ Researching market… → Found 14 ranking gigs…"), caches per niche for 30 min, manual 🔄 refresh available |
-| Gig description | Seller-bio-first, no length budget, no TOS guardrails | Rewritten around researched best practice: buyer-problem-first hook (never opens with "I"), keyword placed naturally early, tightened to ~900-1050 chars (safely under Fiverr's 1,200 hard cap), explicit bans on off-platform contact info, fake guarantees, emojis/caps-spam |
-| Gig images | Rendered via the OpenAI Images API and auto-uploaded | **OpenAI removed entirely.** `◆ Generate Image Prompt` writes a click-optimized thumbnail prompt (now tone-aware: bold/corporate/playful/elegant/minimal, 12 palettes) and copies it to your clipboard to paste into whatever image tool you like |
-| Ownership/branding | Third-party author | Brainbox Ecom Lab |
+Sources: Fiverr Help Center ([Creating a Gig](https://help.fiverr.com/hc/en-us/articles/360010451397-Creating-a-Gig), [Requirements and guidelines](https://help.fiverr.com/hc/en-us/articles/360011421218-Requirements-and-guidelines-for-your-Gig), [Creating your seller profile](https://help.fiverr.com/hc/en-us/articles/360010558598-Creating-your-seller-Profile)) and [Fiverr Character Limits in 2026](https://eduearnhub.com/?p=5875). Checked 2026-11-30.
 
-Everything else — the gig editor autofill, profile/bio/work-experience/skills automation, human-like typing, the per-gig niche bar — is carried over unchanged.
+**Brainbox Studio.** A live panel (bottom-right) shows the work as it happens, and every part of it is real:
+- research stats counting up from the actual scrape,
+- the model's reasoning streaming in as Groq sends it,
+- the plan appearing as chips,
+- the checklist ticking off (and the fixes when something fails),
+- a character meter with the sweet-spot band while it types, with the target field glowing,
+- a summary card and a small burst when it finishes,
+- a countdown ring if Groq's free per-minute limit needs a pause,
+- rotating tips about Fiverr's limits while you wait.
 
-### Fixed: `` `temperature` is deprecated for this `` (400 error on every Claude call)
+It respects reduced-motion settings, can be hidden, and has a Stop button.
 
-As of Claude Opus 4.7+/4.8 and Claude Sonnet 5, Anthropic's Messages API hard-rejects any request that sets a non-default `temperature`, `top_p`, or `top_k`. Fixed in `background.js`:
-
-- Claude requests never send `temperature`/`top_p`/`top_k` anymore, on any model.
-- The popup's Creativity slider still works — it's translated into a plain-English instruction appended to the prompt instead of a raw param, so the *intent* survives without tripping the 400.
-- Groq is unaffected and still receives `temperature` normally.
-
----
-
-## Features
-
-### Gig Editor
-- **AI Title** — Compelling "I will..." titles under 60 characters, informed by live ranking title patterns
-- **Auto Tags** — 5 relevant gig search tags, cross-checked against terms that actually repeat in top-ranking results right now
-- **3-Tier Packages** — Basic / Standard / Premium with unique names, Fiverr-style descriptions, and prices grounded in the real live median for your niche (falls back to model judgment if no live data is found)
-- **Formatted Description** — Buyer-first hook, service overview, "I can develop" bullets, "Why choose me?" bullets, closing, CTA — tightened to fit safely under Fiverr's 1,200-char cap, with explicit TOS-safety rules baked into the prompt
-- **5 FAQs** — Buyer-voiced questions with personal, specific, first-person answers, same TOS-safety rules as the description
-- **Buyer Requirements** — Auto-fills and marks required
-- **Gig Thumbnail Prompt** — writes a tone-matched, click-optimized poster prompt (12 palettes × 5 style families) and copies it to your clipboard — paste into any image generator you prefer
-- **Per-Gig Niche Input** — a niche bar is injected on each gig page, with a **Refresh data** button to force-refresh live market data
-
-### Seller Profile
-- **Bio / About**, **Work Experience**, **Skills** — personalized with your name, years, and country
-
-### CV / Resume Generator (popup → CV tab)
-- Give it a name, role, core skills, years of experience, and (optionally) real certifications/education — it writes a complete, professionally structured CV: profile summary, core services, skills, experience, service-expertise breakdown, strengths, tools/platforms, education, languages, availability
-- Opens in a new tab, ready to **Save as PDF** via the browser's own native print dialog — no bundled PDF library, no new network calls, works identically in Chrome and Firefox
-- Won't invent certifications, institutions, or credentials you don't provide — leaves "Available upon request" (matching standard practice) if you leave that field blank
-
-### General
-- **Live Market Research** — one same-origin fetch to Fiverr's own search results per niche (not a crawl — behaves like one manual search), 30-min session cache, always shown as a visible status so it never looks hung. Toggle on/off in the popup under **Extension → Live Market Research**
-- **Stop Button** — every AI button becomes a Stop button while running
-- **Human-like Typing** — character-by-character input with realistic typos + corrections, uneven cadence, and thinking pauses, all dispatched as real DOM events so Fiverr's React app registers it as genuine user input
-- **Multi-key Rotation** — up to 2 Claude keys and 3 Groq keys, auto-rotated on rate limit
-- **Bundled Skill & Company Lists** — 530+ real Fiverr skills and 110+ companies ship with the extension
-- **No API leaks** — see [Security](#security--no-api-leaks) below
+**Fill this step.** The niche bar now shows on every gig step and has a button that runs every AI field on that step in order. **Re-plan** pulls fresh market data and thinks again.
 
 ---
 
 ## Installation
 
-This is a single build that works in both Chrome and Firefox — no separate downloads.
-
 ### Chrome
-1. Download/unzip this folder
-2. Open Chrome → `chrome://extensions`
-3. Enable **Developer mode** (top-right toggle)
-4. Click **Load unpacked** → select the `brainbox-gig-ai` folder
-5. The ✦ icon appears in your Chrome toolbar
+1. Download or clone this repo
+2. Open `chrome://extensions/` → enable **Developer mode**
+3. **Load unpacked** → select this folder
 
-### Firefox
-1. Open Firefox → `about:debugging` → **This Firefox** (left sidebar)
-2. Click **Load Temporary Add-on…** → select `manifest.json` inside this folder (Firefox 128+ is required for the page hook)
-3. The ✦ icon appears immediately
+### Firefox (128+)
+1. `about:debugging` → **This Firefox** → **Load Temporary Add-on…** → select `manifest.json`
 
-**Firefox persistence note:** this temporary-load method only lasts until Firefox restarts — Firefox requires either a free Mozilla signature (submit the zipped folder at https://addons.mozilla.org/developers/ under "On your own" unlisted distribution, install the signed `.xpi` you get back) or running Firefox Developer Edition/Nightly with `xpinstall.signatures.required` set to `false` in `about:config` for it to survive a restart. Chrome has no equivalent restriction.
+A temporary add-on lasts until Firefox restarts. To keep it, sign it for free at https://addons.mozilla.org/developers/ (unlisted) and install the signed `.xpi`.
 
 ---
 
 ## Setup
 
-1. Click the extension icon → **AI** tab
-2. Paste an Anthropic (Claude) key and/or a free Groq key, pick which one to try first, click **Save**, then **Test**
-3. **Profile** tab → fill in your name, years, country and profile niche → **Save profile**
-4. Same tab → choose Live market research, Web insights and Typing speed
-
-You need **at least one** of Claude or Groq. That's it — there's no separate image-provider key anymore.
-
----
-
-## How to Use
-
-### Gig Pages
-1. Go to **Selling → Gigs → Create a New Gig** (or edit existing)
-2. A **Gig niche** bar appears at the top of the editor — type your gig niche there. The **Refresh data** button next to it force-refreshes live market data for that niche on demand
-3. Click any **Generate** button to fill that field — market research runs automatically the first time and is reused for the rest of that niche's generations
-4. On the Gallery step, click **Generate Image Prompt** to copy a thumbnail prompt for pasting into any image tool
-5. Review everything and click **Save & Continue**
-
-### Profile Page (`fiverr.com/sellers/.../edit`)
-- **Generate About**, **Generate Work Experience**, **Add Skills**
+1. Click the extension icon → **AI** tab → paste a free Groq key from [console.groq.com/keys](https://console.groq.com/keys) → **Save Groq** → **Test**
+2. Optional: add backup keys from separate Groq accounts, so a whole gig fills without pausing
+3. Pick a **Thinking depth** (Balanced is the default)
+4. **Profile** tab → name, years, country and profile niche → **Save profile**
+5. Choose Live market research, Web insights and Typing speed (Natural or Fast)
 
 ---
 
-## Live Market Research — how it works, and its limits
+## How to use
 
-Before generating title/tags/packages/description for a niche, the extension makes **one** same-origin `fetch()` to Fiverr's own `/search/gigs?query=...` page — functionally identical to you typing that search and hitting enter, under your normal logged-in session. No new host permission, no third-party scraping service, no polling.
+### Gig pages
+1. Open Fiverr → Selling → Gigs → create or edit a gig
+2. Type your niche in the **Gig niche** bar at the top of the step
+3. Click **Fill this step**, or any single **Write …** button
+4. Watch Brainbox Studio, review what it typed, then **Save & Continue** on Fiverr
+5. On Gallery, **Write image prompt** copies a 1280 × 769 thumbnail prompt for any image tool
 
-It then tries two parsing strategies, in order, and stops at the first one that returns results:
-1. **JSON hydration** — many SPAs (Fiverr included) embed the page's initial data as a JSON blob in a `<script>` tag; this looks for a few common variable names and heuristically mines any gig-shaped objects (a title-like field + a price-like field) out of whatever it finds, without needing to know the exact schema in advance.
-2. **DOM fallback** — if no JSON blob matches, it parses the raw HTML and pattern-matches on visible `$NN` price text near a heading/link, the same resilient-selector philosophy used elsewhere in this codebase for the skills/companies dropdowns.
-
-If both come back empty, `researchMarket()` returns `null` and **every** calling feature falls back to exactly the behavior this extension had before this feature existed — pricing/tags are never blocked or broken by a missed scrape.
-
-**Honesty note:** the two strategies above were written defensively and pass a JS syntax/logic check, but they have not been confirmed against a live, logged-in Fiverr session — that part of the verification needs one real test pass on your end. Open devtools → Console on a gig page and look for `[fai-research]` breadcrumbs when you click a Generate button; they'll tell you whether JSON hydration matched, the DOM fallback matched, or neither did.
-
----
-
-## Security / No API Leaks
-
-- API keys are stored **only** in `chrome.storage.sync` (synced to your own signed-in Chrome profile, nowhere else) and `chrome.storage.local`.
-- `background.js` is the **only** file that makes cross-origin network requests, and it only ever talks to `api.anthropic.com` and `api.groq.com` — exactly the two hosts declared in `manifest.json`'s `host_permissions`. There is no analytics, no telemetry, no logging server, and no request to any Brainbox-owned or third-party endpoint.
-- The one Fiverr-side request (market research) is same-origin, made from `content.js` running on `fiverr.com` itself, using your existing session — not a new external host, and not visible to any server outside Fiverr and Anthropic.
-- Keys are never printed to the console and never included in error messages surfaced to the popup.
-- The extension requests `storage`, `tabs`, and host access to Fiverr and the two AI providers — no `activeTab`, no broad `<all_urls>` access. `tabs` is used for exactly one thing: opening the generated CV in a new tab (`chrome.tabs.create` with the extension's own bundled `cv.html` page) — it does not grant access to the content or URLs of other tabs.
-- If you fork this further, keep the network request logic centralized in `background.js` so this guarantee stays easy to audit.
+### Profile page (`fiverr.com/sellers/…/edit`)
+- **Write About**, **Write work experience**, **Add skills**
 
 ---
 
-## Project Structure
+## Live market research — how it works and its limits
+
+Before planning, the extension makes **one** same-origin `fetch()` to Fiverr's `/search/gigs?query=…` page, exactly like you searching once. It reads ranking gigs from the page's embedded JSON, falling back to visible price/title patterns, and listens for Fiverr's own search-box suggestions through `page-hook.js`. Results are cached per niche for 30 minutes.
+
+If nothing is found, planning continues from the niche alone. Look for `[fai-research]` lines in DevTools → Console to see which strategy matched.
+
+The web insights layer uses Groq's built-in `browser_search` tool on GPT-OSS 120B, capped by low reasoning effort and cached for 6 hours per niche.
+
+---
+
+## Security / No API leaks
+
+- Keys are stored only in `chrome.storage.sync` and sent only to `api.groq.com`.
+- `background.js` is the only file that calls an AI API. The usage counter in the popup is stored locally.
+- Permissions: `storage`, `tabs` (only to open the generated CV page) and host access to Fiverr and Groq. No `<all_urls>`.
+- Keys never appear in console output or in errors shown on the page.
+
+---
+
+## Project structure
 
 ```
-brainbox-gig-ai/
-├── manifest.json       # MV3 config
-├── models.js           # Model IDs, defaults and retired-model upgrades (shared)
-├── schemas.js          # JSON schemas for structured outputs (shared)
-├── background.js       # Service worker — Claude/Groq calls, research cache, usage counter
-├── content.js          # Injected into Fiverr — AI buttons, market research, automation
-├── page-hook.js        # MAIN-world fetch/XHR listener, dormant until switched on
-├── styles.css          # Injected button, niche bar and status pill styles
-├── popup.html          # Popup UI — Profile, AI, CV tabs
-├── popup.js            # Popup logic
-├── fetch-lists.js      # One-time console script to fetch skills from Fiverr's own API
-├── data/
-│   ├── skills.json      # 360+ real Fiverr skills (bundled)
-│   └── companies.json   # Common company names for work experience
-└── icons/
+├── manifest.json   # MV3 config
+├── models.js       # Groq model IDs, retired-model upgrades, thinking depths (shared)
+├── schemas.js      # Strict JSON schemas for every generated field (shared)
+├── fields.js       # Fiverr field limits, sweet spots, quality checks, live limit reader
+├── studio.js       # Brainbox Studio live panel (Shadow DOM)
+├── background.js   # Groq calls: one-shot, streamed reasoning, browser search, key rotation
+├── content.js      # Research → think → write → check → type pipeline, Fiverr automation
+├── page-hook.js    # MAIN-world fetch/XHR listener, dormant until switched on
+├── styles.css      # Niche bar, field buttons, typing glow
+├── popup.html/js   # Popup: Profile, AI, CV
+├── cv.html/js      # Printable CV page
+├── fetch-lists.js  # One-time console script to refresh skills/company lists
+└── data/           # Bundled Fiverr skills and companies
 ```
 
 ---
 
-## How It Works
+## Tech stack
 
-```
-User fills niche bar on gig page (or profile niche in popup)
-        ↓
-◆ Generate button clicked
-        ↓
-researchMarket(niche) — one same-origin fetch to Fiverr's own search
-results for this niche (cached 30 min), or null if unavailable
-        ↓
-content.js builds a prompt with niche + profile info + live market data
-        ↓
-background.js calls Claude (or Groq, per your saved priority + fallback)
-        ↓
-Response is typed character-by-character into Fiverr's fields
-using React-compatible events, or inserted as formatted HTML into
-Fiverr's editor, so Fiverr registers it as real user input
-```
-
-```
-◆ Generate Image Prompt clicked
-        ↓
-Claude/Groq picks a tone (bold/corporate/playful/elegant/minimal) for
-this niche and writes a matching click-optimized thumbnail prompt
-        ↓
-Prompt copied to clipboard — paste into any image tool you like
-```
-
----
-
-## Tech Stack
-
-| Layer | Tech |
+| | |
 |---|---|
-| Extension | Chrome MV3, Vanilla JS |
-| Text AI | Anthropic Claude (`claude-sonnet-5-5` default) primary, Groq (`openai/gpt-oss-120b` default) free fallback |
-| Market data | Fiverr's own search-results page, same-origin fetch from `content.js` |
-| Storage | `chrome.storage.sync` (keys/model/provider) + `chrome.storage.local` (profile/skills) + `sessionStorage` (per-niche research cache) |
+| Platform | Manifest V3, Chrome + Firefox 128+ |
+| AI | Groq — `openai/gpt-oss-120b` default, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` |
+| Planning | Streamed reasoning (`include_reasoning` / `reasoning_format: parsed`) |
+| Output | Strict `json_schema` structured outputs |
+| Research | Same-origin Fiverr search + Groq `browser_search` |
 
 ---
 
-## Notes
+## Version history
 
-- A word on the automation itself: the human-like typing and file-drop mechanics exist because Fiverr's editor is a React app that only registers input dispatched through real DOM events — this is standard front-end automation technique, not a security bypass. It automates **your own account**; it does not access anyone else's data or systems. The market-research fetch is the same principle — one request under your own session, not a bypass of anything. That said, always review generated content before publishing, and use automation tools on Fiverr at your own discretion with respect to Fiverr's current Terms of Service.
-- The niche bar on gig pages is per-session — intentional, since each gig is different.
-- Skills and companies are bundled — no internet fetch needed on first run.
+- **v5.0.0** (2026-11-30) — Groq only; think → write → check pipeline; researched field specs; Brainbox Studio live panel; Fill this step.
+- **v4.0.0** (2026-11-30) — retired Groq Qwen 3.6 replaced; structured outputs; CSP-safe page hook; redesigned popup and on-page buttons; fast typing.
+- **v3** — Claude + Groq, live market research, human-voice prompts, thumbnail prompt generator, CV generator.
 
 ---
 

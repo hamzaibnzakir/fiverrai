@@ -50,7 +50,6 @@ function fillModels(selectId, provider) {
   }
   sel.value = FAI_MODELS[provider].default;
 }
-fillModels('claudeModelSelect', 'claude');
 fillModels('groqModelSelect', 'groq');
 
 // ── Segmented controls ──────────────────────────────────────────────────
@@ -72,11 +71,18 @@ document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click
   chrome.storage.local.set({ faiTypingSpeed: b.dataset.speed });
 }));
 
-document.querySelectorAll('[data-provider]').forEach(b => b.addEventListener('click', () => {
-  setPressed('[data-provider]', 'provider', b.dataset.provider);
-  chrome.storage.sync.set({ provider: b.dataset.provider }, () => {
-    toast(`${b.dataset.provider === 'groq' ? 'Groq' : 'Claude'} will be tried first`);
-  });
+const DEPTH_HINTS = {
+  quick: 'Short plan, fastest. Good for simple gigs.',
+  balanced: 'Thinks through buyer, keyword, angle and pricing. Recommended.',
+  deep: 'Longest plan. Uses more of Groq\'s per-minute allowance, so a backup key helps.',
+};
+function setDepth(v) {
+  setPressed('[data-depth]', 'depth', v);
+  $('depthHint').textContent = DEPTH_HINTS[v];
+}
+document.querySelectorAll('[data-depth]').forEach(b => b.addEventListener('click', () => {
+  setDepth(b.dataset.depth);
+  chrome.storage.sync.set({ thinkingDepth: b.dataset.depth }, () => { toast(`Thinking depth: ${FAI_DEPTH[b.dataset.depth].label}`); refreshStatus(); });
 }));
 
 // ── Readiness strip + usage ─────────────────────────────────────────────
@@ -88,16 +94,11 @@ function setReady(id, state, text) {
 }
 
 async function refreshStatus() {
-  const sync = await chrome.storage.sync.get(['anthropicKeys', 'groqKeys']);
-  const local = await chrome.storage.local.get(['faiResearch', 'faiWebResearch']);
-  const c = (sync.anthropicKeys || []).filter(Boolean).length;
+  const sync = await chrome.storage.sync.get(['groqKeys', 'thinkingDepth']);
   const g = (sync.groqKeys || []).filter(Boolean).length;
-  const keysText = c && g ? 'Claude + Groq' : c ? 'Claude' : g ? 'Groq' : 'None';
-  setReady('rdKeys', c || g ? 'ok' : 'warn', keysText);
-
-  const research = local.faiResearch !== false;
-  const web = local.faiWebResearch !== false && c > 0;
-  setReady('rdResearch', research ? 'ok' : '', research ? (web ? 'Fiverr + web' : 'Fiverr') : 'Off');
+  setReady('rdKeys', g ? 'ok' : 'warn', g ? `${g} key${g === 1 ? '' : 's'}` : 'None');
+  const depth = FAI_DEPTH[sync.thinkingDepth] || FAI_DEPTH.balanced;
+  setReady('rdResearch', 'ok', depth.label);
 
   const usage = await chrome.runtime.sendMessage({ type: 'GET_USAGE' }).catch(() => null);
   const runs = usage?.requests || 0;
@@ -110,8 +111,8 @@ async function refreshStatus() {
     const tok = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
     const parts = [`${runs} request${runs === 1 ? '' : 's'}`, `${tok(usage.inTok)} tokens in, ${tok(usage.outTok)} out`];
     if (usage.searches) parts.push(`${usage.searches} web search${usage.searches === 1 ? '' : 'es'}`);
-    const by = Object.entries(usage.byProvider || {}).map(([p, n]) => `${p === 'claude' ? 'Claude' : 'Groq'} ${n}`).join(', ');
-    $('usageDetail').textContent = `${parts.join(' · ')}. ${by ? `Served by ${by}.` : ''} Counted on this device only.`;
+    if (usage.reasoningTok) parts.push(`${tok(usage.reasoningTok)} spent thinking`);
+    $('usageDetail').textContent = `${parts.join(' · ')}. Counted on this device only.`;
   }
 }
 
@@ -138,22 +139,15 @@ chrome.storage.local.get(['faiKeywords', 'faiEnabled', 'faiResearch', 'faiWebRes
   setSpeed(d.faiTypingSpeed || 'natural');
 });
 
-chrome.storage.sync.get(['anthropicKeys', 'groqKeys', 'provider', 'model', 'groqModel', 'temperature'], (s) => {
-  (s.anthropicKeys || []).forEach((k, i) => { if (k && $(`ck${i + 1}`)) $(`ck${i + 1}`).value = k; });
+chrome.storage.sync.get(['groqKeys', 'groqModel', 'temperature', 'thinkingDepth'], (s) => {
   (s.groqKeys || []).forEach((k, i) => { if (k && $(`gk${i + 1}`)) $(`gk${i + 1}`).value = k; });
-  if ((s.anthropicKeys || [])[1]) $('ck2').closest('details').open = true;
   if ((s.groqKeys || []).slice(1).some(Boolean)) $('gk2').closest('details').open = true;
 
-  setPressed('[data-provider]', 'provider', s.provider || 'claude');
-
-  const claude = faiResolveModel('claude', s.model);
   const groq = faiResolveModel('groq', s.groqModel);
-  $('claudeModelSelect').value = claude;
   $('groqModelSelect').value = groq;
-  const fixes = {};
-  if (s.model && claude !== s.model) fixes.model = claude;
-  if (s.groqModel && groq !== s.groqModel) fixes.groqModel = groq;
-  if (Object.keys(fixes).length) chrome.storage.sync.set(fixes);
+  if (s.groqModel && groq !== s.groqModel) chrome.storage.sync.set({ groqModel: groq });
+
+  setDepth(s.thinkingDepth || 'balanced');
 
   if (s.temperature !== undefined) {
     $('tempRange').value = Math.round(s.temperature * 10);
@@ -186,14 +180,6 @@ for (const [id, key] of [['faiEnabled', 'faiEnabled'], ['faiResearch', 'faiResea
 
 const readKeys = ids => ids.map(id => $(id).value.trim()).filter(Boolean);
 
-$('saveClaude').addEventListener('click', () => {
-  const keys = readKeys(['ck1', 'ck2']);
-  chrome.storage.sync.set({ anthropicKeys: keys, model: $('claudeModelSelect').value }, () => {
-    toast(keys.length ? 'Claude saved' : 'Claude keys removed');
-    refreshStatus();
-  });
-});
-
 $('saveGroq').addEventListener('click', () => {
   const keys = readKeys(['gk1', 'gk2', 'gk3']);
   chrome.storage.sync.set({ groqKeys: keys, groqModel: $('groqModelSelect').value }, () => {
@@ -202,24 +188,22 @@ $('saveGroq').addEventListener('click', () => {
   });
 });
 
-// Tests only the named provider (no fallback), so a passing test means
-// that provider really works.
+// Saves the keys and runs a tiny request, so a pass means Groq really works.
 async function testProvider(provider, ids, btn, settings) {
   const keys = readKeys(ids);
-  if (!keys.length) { toast(`Add a ${provider === 'claude' ? 'Claude' : 'Groq'} key first`, true); return; }
-  await chrome.storage.sync.set({ [provider === 'claude' ? 'anthropicKeys' : 'groqKeys']: keys, ...settings });
+  if (!keys.length) { toast('Add a Groq key first', true); return; }
+  await chrome.storage.sync.set({ groqKeys: keys, ...settings });
   btn.disabled = true; btn.textContent = 'Testing…';
   const started = performance.now();
   const res = await chrome.runtime.sendMessage({
     type: 'AI_REQUEST',
-    payload: { prompt: 'Reply with OK.', systemPrompt: 'Reply with only "OK".', forceProvider: provider, maxTokens: 64 }
+    payload: { prompt: 'Reply with only the word OK.', effort: 'low', maxTokens: 200 }
   }).catch(e => ({ error: e.message }));
   btn.disabled = false; btn.textContent = 'Test';
   if (res?.error) toast(res.error, true);
   else toast(`Connected · ${((performance.now() - started) / 1000).toFixed(1)}s`);
   refreshStatus();
 }
-$('testClaude').addEventListener('click', e => testProvider('claude', ['ck1', 'ck2'], e.currentTarget, { model: $('claudeModelSelect').value }));
 $('testGroq').addEventListener('click', e => testProvider('groq', ['gk1', 'gk2', 'gk3'], e.currentTarget, { groqModel: $('groqModelSelect').value }));
 
 // ── Creativity ──────────────────────────────────────────────────────────

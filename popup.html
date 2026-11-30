@@ -229,7 +229,7 @@ details.more[open] summary::before { content: '– '; }
   </div>
   <div class="brand">
     <h1>Brainbox Gig AI</h1>
-    <p>Fiverr gig &amp; profile copilot</p>
+    <p>Plans, writes and checks your gig</p>
   </div>
   <label class="switch" title="Show AI buttons on Fiverr">
     <input type="checkbox" id="faiEnabled" checked aria-label="Show AI buttons on Fiverr">
@@ -238,8 +238,8 @@ details.more[open] summary::before { content: '– '; }
 </header>
 
 <dl class="ready" aria-label="Setup status">
-  <div><dt>AI keys</dt><dd id="rdKeys"><span class="dot"></span><span>None</span></dd></div>
-  <div><dt>Research</dt><dd id="rdResearch"><span class="dot"></span><span>Off</span></dd></div>
+  <div><dt>Groq keys</dt><dd id="rdKeys"><span class="dot"></span><span>None</span></dd></div>
+  <div><dt>Thinking</dt><dd id="rdResearch"><span class="dot"></span><span>Balanced</span></dd></div>
   <div><dt>Today</dt><dd class="runs" id="rdRuns"><b>0</b>runs</dd></div>
 </dl>
 
@@ -283,14 +283,14 @@ details.more[open] summary::before { content: '– '; }
     <div class="toggle" style="margin-top:8px">
       <div>
         <strong>Live market research</strong>
-        <p>Checks what's ranking on Fiverr for your niche — real prices, tags and title patterns — before writing.</p>
+        <p>Checks what's ranking on Fiverr for your niche — real prices, tags and title patterns — before planning.</p>
       </div>
       <label class="switch"><input type="checkbox" id="faiResearch" checked aria-label="Live market research"><span></span></label>
     </div>
     <div class="toggle">
       <div>
         <strong>Web insights</strong>
-        <p>Adds a short Claude web search on current buyer demand. Cached 6 hours per niche, about 1–3 searches each time.</p>
+        <p>Adds a short Groq web search on current buyer demand. Runs once per niche every 6 hours.</p>
       </div>
       <label class="switch"><input type="checkbox" id="faiWebResearch" checked aria-label="Web insights"><span></span></label>
     </div>
@@ -310,47 +310,15 @@ details.more[open] summary::before { content: '– '; }
 <!-- AI -->
 <section class="panel" id="tab-ai" role="tabpanel">
   <div class="group">
-    <h2>Try first</h2>
-    <p class="lede">If it's missing a key, rate-limited or down, the other one takes over.</p>
-    <div class="seg" role="group" aria-label="Provider to try first">
-      <button type="button" data-provider="claude" aria-pressed="true">Claude</button>
-      <button type="button" data-provider="groq" aria-pressed="false">Groq (free)</button>
-    </div>
-  </div>
-
-  <div class="group">
-    <h2>Claude</h2>
-    <p class="lede">Best writing quality. Needed for web insights. <a href="https://platform.claude.com/settings/keys" target="_blank">Get a key</a></p>
-    <div class="field">
-      <label for="ck1">API key</label>
-      <div class="key"><input type="password" class="inp" id="ck1" placeholder="sk-ant-…" autocomplete="off"><button type="button" data-t="ck1">Show</button></div>
-    </div>
-    <details class="more">
-      <summary>Backup key</summary>
-      <div class="field" style="margin-top:8px">
-        <div class="key"><input type="password" class="inp" id="ck2" placeholder="sk-ant-…" autocomplete="off" aria-label="Claude backup key"><button type="button" data-t="ck2">Show</button></div>
-      </div>
-    </details>
-    <div class="field" style="margin-top:10px">
-      <label for="claudeModelSelect">Model</label>
-      <select class="inp" id="claudeModelSelect"></select>
-    </div>
-    <div class="actions">
-      <button class="btn btn-primary" id="saveClaude">Save Claude</button>
-      <button class="btn btn-ghost" id="testClaude">Test</button>
-    </div>
-  </div>
-
-  <div class="group">
     <h2>Groq</h2>
-    <p class="lede">Free and fast. Good as a fallback. <a href="https://console.groq.com/keys" target="_blank">Get a free key</a></p>
+    <p class="lede">Free and fast. Everything runs on Groq. <a href="https://console.groq.com/keys" target="_blank">Get a free key</a></p>
     <div class="field">
       <label for="gk1">API key</label>
       <div class="key"><input type="password" class="inp" id="gk1" placeholder="gsk_…" autocomplete="off"><button type="button" data-t="gk1">Show</button></div>
     </div>
     <details class="more">
       <summary>Backup keys</summary>
-      <p class="hint">The free tier allows about 8,000 tokens a minute. Keys from separate Groq accounts are rotated when one hits its limit.</p>
+      <p class="hint">The free tier allows about 8,000 tokens a minute. Keys from separate Groq accounts are rotated when one hits its limit, so filling a whole gig doesn't pause.</p>
       <div class="field" style="margin-top:8px">
         <div class="key"><input type="password" class="inp" id="gk2" placeholder="gsk_…" autocomplete="off" aria-label="Groq backup key 1"><button type="button" data-t="gk2">Show</button></div>
       </div>
@@ -366,6 +334,17 @@ details.more[open] summary::before { content: '– '; }
       <button class="btn btn-primary" id="saveGroq">Save Groq</button>
       <button class="btn btn-ghost" id="testGroq">Test</button>
     </div>
+  </div>
+
+  <div class="group">
+    <h2>Thinking depth</h2>
+    <p class="lede">How long it plans each gig before writing. The plan is made once per niche and reused by every field.</p>
+    <div class="seg" role="group" aria-label="Thinking depth">
+      <button type="button" data-depth="quick" aria-pressed="false">Quick</button>
+      <button type="button" data-depth="balanced" aria-pressed="true">Balanced</button>
+      <button type="button" data-depth="deep" aria-pressed="false">Deep</button>
+    </div>
+    <p class="hint" id="depthHint"></p>
   </div>
 
   <div class="group">

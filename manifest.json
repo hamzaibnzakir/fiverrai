@@ -1,15 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Brainbox Gig AI — Fiverr Autofill",
-  "version": "4.0.0",
-  "description": "Brainbox Ecom Lab's AI copilot for Fiverr: fills gig pages and seller profile with Claude or free Groq, grounded in live Fiverr market research.",
+  "version": "5.0.0",
+  "description": "Brainbox Ecom Lab's Fiverr copilot: plans each gig from live market research, writes every field to Fiverr's limits with free Groq models, and checks it before typing.",
   "permissions": [
     "storage",
     "tabs"
   ],
   "host_permissions": [
     "https://www.fiverr.com/*",
-    "https://api.anthropic.com/*",
     "https://api.groq.com/*"
   ],
   "background": {
@@ -35,7 +34,10 @@
         "https://www.fiverr.com/*"
       ],
       "js": [
+        "models.js",
         "schemas.js",
+        "fields.js",
+        "studio.js",
         "content.js"
       ],
       "css": [

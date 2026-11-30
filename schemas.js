@@ -55,6 +55,17 @@ var FAI_SCHEMAS = (() => {
 
     skills: wrap('profile_skills', obj({ skills: strArr })),
 
+    strategy: wrap('gig_strategy', obj({
+      buyer: str, pain: str, promise: str, primaryKeyword: str, secondaryKeywords: strArr,
+      angle: str, proof: strArr, tone: str,
+      tierScope: obj({ basic: str, standard: str, premium: str }),
+      priceAnchors: obj({ basic: { type: 'number' }, standard: { type: 'number' }, premium: { type: 'number' } }),
+      deliveryDays: obj({ basic: { type: 'number' }, standard: { type: 'number' }, premium: { type: 'number' } }),
+      avoid: strArr,
+    })),
+
+    about: wrap('profile_about', obj({ about: str })),
+
     cv: wrap('freelance_cv', obj({
       profile: str, coreServices: strArr, technicalSkills: strArr,
       experienceHeading: str, experienceSummary: str,

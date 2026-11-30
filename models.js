@@ -1,38 +1,20 @@
 // ─────────────────────────────────────────────────────────────────────────
-// Brainbox Gig AI — single source of truth for model IDs.
+// Brainbox Gig AI — single source of truth for model IDs (Groq only).
 //
 // Loaded by the background worker (importScripts / Firefox "scripts") and
-// by popup.html, so the dropdowns, defaults and auto-migrations can never
-// drift apart again (they used to be duplicated in background.js + popup.js,
-// which is how qwen3.6 got missed when Groq retired it).
-//
-// Last verified against provider docs: 2026-11-30.
+// by popup.html, so dropdowns, defaults and auto-migrations can't drift.
+// Last verified against console.groq.com docs: 2026-11-30.
 // ─────────────────────────────────────────────────────────────────────────
 
 var FAI_MODELS = {
-  claude: {
-    default: 'claude-sonnet-5-5',
-    options: [
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'Recommended' },
-      { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  note: 'Fastest, cheapest' },
-      { id: 'claude-opus-5-5',   label: 'Claude Opus 5.5',   note: 'Most capable' },
-    ],
-    // Older IDs still served by Anthropic, but superseded. Saved settings
-    // using these are upgraded once, in place.
-    upgrades: {
-      'claude-sonnet-5': 'claude-sonnet-5-5',
-      'claude-opus-4-8': 'claude-opus-5-5',
-      'claude-haiku-4-5-20251001': 'claude-haiku-5-5',
-    },
-  },
   groq: {
     default: 'openai/gpt-oss-120b',
     options: [
-      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', note: 'Recommended' },
+      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', note: 'Recommended, shows its thinking' },
       { id: 'openai/gpt-oss-20b',  label: 'GPT-OSS 20B',  note: 'Fastest' },
       { id: 'qwen/qwen3.8-27b',    label: 'Qwen 3.8 27B', note: 'Preview' },
     ],
-    // Retired by Groq — requests to these fail, so they are always migrated.
+    // Retired by Groq — requests to these fail, so saved values are migrated.
     upgrades: {
       'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
       'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
@@ -43,7 +25,13 @@ var FAI_MODELS = {
   },
 };
 
-// Returns the model to actually use for a saved value (upgraded if needed).
+// How hard the planning step thinks before any copy is written.
+var FAI_DEPTH = {
+  quick:    { label: 'Quick',    plan: 'low',    write: 'low',    planTokens: 2500 },
+  balanced: { label: 'Balanced', plan: 'medium', write: 'medium', planTokens: 3500 },
+  deep:     { label: 'Deep',     plan: 'high',   write: 'medium', planTokens: 5500 },
+};
+
 function faiResolveModel(provider, saved) {
   const p = FAI_MODELS[provider];
   if (!saved) return p.default;
