@@ -62,6 +62,22 @@ It respects reduced-motion settings, can be hidden, and has a Stop button.
 
 ---
 
+## Power tools
+
+Open them from the **Power tools** button (bottom-left on Fiverr pages) or the popup. The page works on whichever Fiverr tab you pick at the top.
+
+- **Opportunity scanner** — ranks the gigs on a search page by how open the niche looks (low reviews and fair prices on page one).
+- **Keyword intelligence** — words and two-word phrases that repeat across ranking titles.
+- **Smart pricing** — low, median and high from visible gigs, plus a suggested three-tier range.
+- **Gig health** — runs the same field checks Brainbox uses when writing, on whatever is in your editor now.
+- **Gig optimiser**, **Thumbnail concepts**, **Gig wizard** — Groq-written suggestions, kept inside Fiverr's limits.
+- **Draft recovery** — editors are checkpointed locally every 15 seconds when something changes; restore puts the values back into the same step.
+- **Competitor watch** — snapshot a competitor's gig and compare it later.
+
+Merged from the `brainbox-power-features` branch in v5.1. Its page watcher (auto-reloading Fiverr on a timer) was left out on purpose: it reads as bot traffic and breaks the extension's promise never to act on Fiverr by itself. See [PRIVACY.md](PRIVACY.md) for what's stored and where.
+
+---
+
 ## Installation
 
 ### Chrome
@@ -129,6 +145,8 @@ The web insights layer uses Groq's built-in `browser_search` tool on GPT-OSS 120
 ├── studio.js       # Brainbox Studio live panel (Shadow DOM)
 ├── background.js   # Groq calls: one-shot, streamed reasoning, browser search, key rotation
 ├── content.js      # Research → think → write → check → type pipeline, Fiverr automation
+├── content_tools.js # Power tools page side: scanner, keywords, health, drafts, launcher
+├── tools.html/js   # Power tools page
 ├── page-hook.js    # MAIN-world fetch/XHR listener, dormant until switched on
 ├── styles.css      # Niche bar, field buttons, typing glow
 ├── popup.html/js   # Popup: Profile, AI, CV
@@ -153,6 +171,7 @@ The web insights layer uses Groq's built-in `browser_search` tool on GPT-OSS 120
 
 ## Version history
 
+- **v5.1.0** (2026-11-30) — Power tools merged from `brainbox-power-features` and rebuilt on v5; PRIVACY.md; Firefox data-collection declaration.
 - **v5.0.0** (2026-11-30) — Groq only; think → write → check pipeline; researched field specs; Brainbox Studio live panel; Fill this step.
 - **v4.0.0** (2026-11-30) — retired Groq Qwen 3.6 replaced; structured outputs; CSP-safe page hook; redesigned popup and on-page buttons; fast typing.
 - **v3** — Claude + Groq, live market research, human-voice prompts, thumbnail prompt generator, CV generator.

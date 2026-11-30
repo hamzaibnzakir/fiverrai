@@ -42,6 +42,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'GET_USAGE':
       getUsage().then(sendResponse);
       return true;
+    case 'OPEN_TOOLS':
+      // Remember which Fiverr tab asked, so Power Tools works on that tab
+      // (once the tools page opens, it is the active tab, not Fiverr).
+      openTools(sender.tab?.id ?? msg.tabId).then(() => sendResponse({ ok: true }));
+      return true;
   }
 });
 
@@ -60,6 +65,12 @@ chrome.runtime.onConnect.addListener(port => {
     }
   });
 });
+
+async function openTools(tabId) {
+  if (tabId) await chrome.storage.session.set({ faiToolsTarget: tabId }).catch(() => {});
+  if (chrome.runtime.openOptionsPage) await chrome.runtime.openOptionsPage();
+  else await chrome.tabs.create({ url: chrome.runtime.getURL('tools.html') });
+}
 
 // ── Settings ────────────────────────────────────────────────────────────
 

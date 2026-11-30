@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brainbox Power Tools</title>
+<style>
+:root {
+  --ink: #1B2430; --ink-2: #4A5565; --ink-3: #7A8494;
+  --paper: #FFFFFF; --panel: #F2F4F7; --line: #DCE1E8;
+  --teal: #0F766E; --mark: #F5C518; --ok: #15803D; --warn: #B45309; --bad: #C2410C;
+  --display: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #E9EDF2; --ink-2: #B5BDC9; --ink-3: #8691A0; --paper: #151A21; --panel: #1D242D; --line: #2C3540; --teal: #2BB3A6; --ok: #4ADE80; --warn: #FBBF24; --bad: #FB923C; }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--panel); color: var(--ink); font: 14px/1.5 var(--body); }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 48px; }
+
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 26px; }
+.mark { width: 40px; height: 40px; border-radius: 11px; background: #1B2430; display: grid; place-items: center; flex-shrink: 0; }
+.brand { flex: 1; min-width: 220px; }
+.brand h1 { font: 700 22px/1.2 var(--display); letter-spacing: -.3px; }
+.brand p { color: var(--ink-3); font-size: 13px; }
+.target { display: flex; align-items: center; gap: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 12px; max-width: 100%; }
+.target label { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.target select { border: 0; background: transparent; color: var(--ink); font: 600 13px var(--body); max-width: 360px; padding: 4px; cursor: pointer; }
+
+h2.section { font: 650 15px/1.3 var(--display); margin: 30px 0 4px; }
+p.section-lede { color: var(--ink-3); font-size: 13px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.tool { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; }
+.tool.wide { grid-column: 1 / -1; }
+.tool h3 { font: 650 14px/1.3 var(--display); margin-bottom: 3px; }
+.tool > p { color: var(--ink-3); font-size: 12.5px; margin-bottom: 12px; }
+.tool textarea, .tool input[type=text] {
+  width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink);
+  font: 13.5px/1.45 var(--body); padding: 9px 10px; margin-bottom: 10px; resize: vertical;
+}
+.tool textarea { min-height: 64px; }
+.actions { display: flex; gap: 8px; }
+button.btn { border: 1px solid transparent; border-radius: 8px; padding: 9px 14px; font: 600 13px var(--body); cursor: pointer; background: var(--ink); color: var(--paper); }
+button.btn:hover { background: var(--teal); }
+button.btn.ghost { background: var(--paper); color: var(--ink); border-color: var(--line); }
+button.btn.ghost:hover { border-color: var(--ink-3); }
+button.btn:disabled { opacity: .55; cursor: progress; }
+
+.out { margin-top: 12px; font-size: 13px; }
+.scroll { max-height: 380px; overflow: auto; }
+.out:empty { display: none; }
+.out .err { color: var(--bad); }
+.out .muted { color: var(--ink-3); }
+.out .text { white-space: pre-wrap; background: var(--panel); border-radius: 8px; padding: 12px; max-height: 420px; overflow: auto; }
+.copy { margin-top: 8px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th { text-align: left; font-weight: 600; color: var(--ink-3); padding: 6px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td a { color: var(--ink); text-decoration: none; }
+td a:hover { color: var(--teal); text-decoration: underline; }
+.score { display: inline-block; min-width: 34px; text-align: center; padding: 1px 6px; border-radius: 6px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--panel); }
+.score.hi { background: #DCFCE7; color: #14532D; }
+.score.mid { background: #FEF3C7; color: #78350F; }
+@media (prefers-color-scheme: dark) { .score.hi { background: #14532D; color: #DCFCE7; } .score.mid { background: #78350F; color: #FEF3C7; } }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px; font-size: 12.5px; }
+.chip b { font-variant-numeric: tabular-nums; margin-left: 4px; color: var(--ink-3); font-weight: 600; }
+.chip.strong { border-color: var(--mark); }
+
+.big { font: 700 34px/1 var(--display); font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.stat { background: var(--panel); border-radius: 8px; padding: 10px; }
+.stat b { display: block; font: 700 20px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.stat span { font-size: 11.5px; color: var(--ink-3); }
+.bar { height: 8px; background: var(--panel); border-radius: 5px; overflow: hidden; margin: 4px 0 2px; }
+.bar i { display: block; height: 100%; background: var(--teal); border-radius: 5px; }
+.row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.row .top { display: flex; justify-content: space-between; font-weight: 600; }
+.row .note { font-size: 12px; color: var(--ink-3); }
+
+footer { margin-top: 36px; color: var(--ink-3); font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="14" height="14" rx="3" stroke="#F5C518" stroke-width="1.8"/><rect x="6" y="6" width="6" height="6" rx="1.2" fill="#fff"/></svg></div>
+    <div class="brand">
+      <h1>Power tools</h1>
+      <p>Research the market, check your gig, and keep your drafts safe.</p>
+    </div>
+    <div class="target">
+      <label for="tabSelect">Working on</label>
+      <select id="tabSelect"><option value="">No Fiverr tab open</option></select>
+      <button class="btn ghost" id="refreshTabs" title="Refresh the list of Fiverr tabs">Refresh</button>
+    </div>
+  </header>
+
+  <h2 class="section">Research the market</h2>
+  <p class="section-lede">Open a Fiverr search results page for your niche in the selected tab, then run these.</p>
+  <div class="grid">
+    <section class="tool">
+      <h3>Opportunity scanner</h3>
+      <p>Ranks the gigs on the page by how open the niche looks: low reviews and fair prices on page one mean newcomers can still rank.</p>
+      <div class="actions"><button class="btn" id="scanBtn">Scan this page</button></div>
+      <div class="out" id="scanOut"></div>
+    </section>
+    <section class="tool">
+      <h3>Keyword intelligence</h3>
+      <p>The words and two-word phrases that repeat across the ranking titles.</p>
+      <div class="actions"><button class="btn" id="keywordBtn">Find keywords</button></div>
+      <div class="out" id="keywordOut"></div>
+    </section>
+    <section class="tool">
+      <h3>Smart pricing</h3>
+      <p>Low, median and high from the visible gigs, and a three-tier range anchored on the median.</p>
+      <div class="actions"><button class="btn" id="pricingBtn">Analyse prices</button></div>
+      <div class="out" id="pricingOut"></div>
+    </section>
+  </div>
+
+  <h2 class="section">Improve your gig</h2>
+  <p class="section-lede">Select the tab with your gig editor (or your live gig page).</p>
+  <div class="grid">
+    <section class="tool">
+      <h3>Gig health</h3>
+      <p>Runs Brainbox's Fiverr field checks on what's in the editor right now: limits, keyword placement, banned words, contact info.</p>
+      <div class="actions"><button class="btn" id="healthBtn">Check health</button></div>
+      <div class="out" id="healthOut"></div>
+    </section>
+    <section class="tool">
+      <h3>Gig optimiser</h3>
+      <p>Reads the gig in the selected tab and suggests a better title, description, tags, pricing and FAQs.</p>
+      <input type="text" id="optimiseGoal" placeholder="Goal, e.g. more clicks from Shopify store owners">
+      <div class="actions"><button class="btn" id="optimiseBtn">Optimise gig</button></div>
+      <div class="out" id="optimiseOut"></div>
+    </section>
+    <section class="tool">
+      <h3>Thumbnail concepts</h3>
+      <p>Three different thumbnail ideas for this gig, each with an image-generation prompt at Fiverr's 1280 × 769 size.</p>
+      <div class="actions"><button class="btn" id="thumbBtn">Create 3 concepts</button></div>
+      <div class="out" id="thumbOut"></div>
+    </section>
+  </div>
+
+  <h2 class="section">Plan a new gig</h2>
+  <div class="grid">
+    <section class="tool wide">
+      <h3>Gig wizard</h3>
+      <p>Writes a full gig outline to Fiverr's limits before you open the editor. In the editor, “Fill this step” then types it in for real.</p>
+      <textarea id="wizardNiche" placeholder="What do you want to sell? e.g. Shopify store setup for fashion brands"></textarea>
+      <div class="actions"><button class="btn" id="wizardBtn">Build gig outline</button></div>
+      <div class="out" id="wizardOut"></div>
+    </section>
+  </div>
+
+  <h2 class="section">Safety net</h2>
+  <div class="grid">
+    <section class="tool">
+      <h3>Draft recovery</h3>
+      <p>Your gig and profile editors are checkpointed every 15 seconds when something changes. Restore puts the last saved values back into the same step.</p>
+      <div class="actions">
+        <button class="btn" id="saveDraft">Save now</button>
+        <button class="btn ghost" id="restoreDraft">Restore saved</button>
+      </div>
+      <div class="out" id="draftOut"></div>
+    </section>
+    <section class="tool">
+      <h3>Competitor watch</h3>
+      <p>Open a competitor's gig, save a snapshot, and run it again later to see what they changed.</p>
+      <div class="actions">
+        <button class="btn" id="addCompetitor">Snapshot this gig</button>
+        <button class="btn ghost" id="listCompetitors">Show watched</button>
+      </div>
+      <div class="out" id="competitorOut"></div>
+    </section>
+  </div>
+
+  <footer>Everything here runs only when you click it, on the tab you choose. Brainbox never submits gigs, messages buyers or refreshes Fiverr on its own.</footer>
+</div>
+<script src="tools.js"></script>
+</body>
+</html>

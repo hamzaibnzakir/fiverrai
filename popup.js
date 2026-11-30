@@ -157,6 +157,15 @@ chrome.storage.sync.get(['groqKeys', 'groqModel', 'temperature', 'thinkingDepth'
 
 refreshStatus();
 
+// ── Power tools ─────────────────────────────────────────────────────────
+
+$('openTools').addEventListener('click', async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const onFiverr = /^https:\/\/www\.fiverr\.com\//.test(tab?.url || '');
+  await chrome.runtime.sendMessage({ type: 'OPEN_TOOLS', tabId: onFiverr ? tab.id : undefined });
+  window.close();
+});
+
 // ── Profile ─────────────────────────────────────────────────────────────
 
 $('saveKw').addEventListener('click', () => {
