@@ -989,7 +989,7 @@ async function genTitle(kw, titleEl = findTitleEl()) {
   const { value, checks } = await writeField('title', kw, {
     limit,
     temperature: 0.9,
-    maxTokens: 1500,
+    maxTokens: 2500,
     task: `Write a Fiverr gig title. Reply with ONLY the title text, no quotes.
 Correct pattern: "[primary keyword] + [specific detail]" — e.g. "design a modern Shopify store with a custom theme", not "boost your sales with a custom Shopify store" (keyword buried).
 ${angle}
@@ -1014,7 +1014,7 @@ async function genTags(kw, tagEl = findTagEl()) {
   if (!tagEl) throw new Error('Tags field not found on this step');
   const { value, checks } = await writeField('tags', kw, {
     schema: FAI_SCHEMAS.tags,
-    maxTokens: 1500,
+    maxTokens: 2500,
     task: `Write exactly 5 Fiverr search tags for this gig. Return JSON: {"tags": ["...", "...", "...", "...", "..."]}.
 Use the primary keyword as one tag and the secondary keywords from the plan as the base for the rest. Think about how a buyer searches, not how a seller titles.`,
     extract: (d) => Array.isArray(d?.tags) ? d.tags.map(t => String(t).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()) : null,
@@ -1055,7 +1055,7 @@ async function genPackages(kw) {
     schema: FAI_SCHEMAS.packages,
     limit: descLimit,
     ctx: { nameLimit },
-    maxTokens: 2500,
+    maxTokens: 4000,
     task: `Create the 3 Fiverr packages for this gig. Return ONLY JSON:
 { "basic": { "name": "...", "description": "...", "price": 0 }, "standard": {...}, "premium": {...} }
 Use the plan's tier scope and price anchors (they are grounded in the live market data). Basic = minimal, standard = full job, premium = everything plus extras.
@@ -1147,7 +1147,7 @@ async function genDescription(kw) {
     schema: FAI_SCHEMAS.description,
     limit,
     temperature: 0.9,
-    maxTokens: 3000,
+    maxTokens: 4500,
     task: `Write the Fiverr gig description as JSON:
 { "hook": "...", "intro": "...", "develop": ["6 items"], "why": ["4 items"], "scope": "...", "closing": "...", "cta": "..." }
 - hook: ${hookStyle}. 1-2 sentences, max 150 characters. Never start with "I". Name the buyer's specific problem or outcome from the plan.
@@ -1227,7 +1227,7 @@ async function genFaqs(kw) {
   const { value: faqs, checks } = await writeField('faqs', kw, {
     schema: FAI_SCHEMAS.faqs,
     temperature: 0.9,
-    maxTokens: 2500,
+    maxTokens: 4000,
     task: `Write exactly 5 FAQs a real buyer would ask about this gig, covering in order:
 ${concerns.map((c, i) => `${i + 1}. ${c}`).join('\n')}
 Return JSON: { "faqs": [ { "question": "...", "answer": "..." } ] }
@@ -1291,7 +1291,7 @@ function injectPage3() {
 async function genRequirements(kw) {
   const { value: reqs, checks } = await writeField('requirements', kw, {
     schema: FAI_SCHEMAS.requirements,
-    maxTokens: 1800,
+    maxTokens: 2500,
     task: `Write 3 questions the buyer answers when they place an order for this gig.
 Return JSON: { "requirements": [ { "question": "...", "required": true } ] }
 1) project details/specs (required), 2) technical preferences, access or files needed (required), 3) timeline or anything extra (optional). Specific to this service, not generic.`,
@@ -2028,7 +2028,7 @@ function injectAbout() {
     const { value, checks } = await writeField('about', kw, {
       schema: FAI_SCHEMAS.about,
       limit,
-      maxTokens: 1800,
+      maxTokens: 2500,
       task: `Write the seller's Fiverr profile "About" section as JSON: {"about": "..."}.${ctx ? `\nSeller details: ${ctx}.` : ''}
 3-5 sentences: what they do and for whom, core skills and tools from the plan, how they work, and a short closing line inviting a message on Fiverr. Plain text, no line breaks, no bullet points.`,
       extract: (d) => (d?.about ? String(d.about).replace(/\s*\n+\s*/g, ' ').replace(/\.(?=[A-Za-z])/g, '. ').trim() : null),
@@ -2063,7 +2063,7 @@ function injectWorkExp() {
     const ctx = [p.faiName && `Name: ${p.faiName}`, p.faiYears && `${p.faiYears} years experience`, p.faiCountry && `Based in ${p.faiCountry}`].filter(Boolean).join(', ');
     const { value: exp } = await writeField('workExp', kw, {
       schema: FAI_SCHEMAS.workExp,
-      maxTokens: 1800,
+      maxTokens: 2500,
       task: `Create one realistic freelance work experience entry for this seller.${ctx ? `\nFreelancer: ${ctx}.` : ''}
 Return JSON: { "title": "job title fitting the niche", "company": "ONE company from this list that fits best (don't just take the first): ${companyStr}", "currentlyWorking": true, "description": "380-540 characters, 3-4 sentences: what was built, tools used, problems solved, outcomes" }
 Never mention ratings, star ratings, prices, earnings, client counts or percentages.`,

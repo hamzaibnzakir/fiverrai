@@ -155,26 +155,61 @@ async function errorMessage(res) {
   return msg;
 }
 
+// Reads a Groq error body (once — a Response body can only be read once).
+async function readError(res) {
+  const err = await res.json().catch(() => ({}));
+  const e = err?.error || {};
+  return {
+    message: res.status === 401 ? 'Your Groq key was rejected. Check it in the popup → AI tab.' : (e.message || `Groq error ${res.status}`),
+    code: e.code || '',
+    failed: typeof e.failed_generation === 'string' ? e.failed_generation : '',
+  };
+}
+
+// Groq rejects output that doesn't validate against the requested JSON
+// format ("Failed to validate JSON… see failed_generation"). That's usually
+// the model running out of max_tokens mid-JSON after reasoning, or one field
+// of the wrong type. The answer is often still usable, so it's recovered
+// from failed_generation; otherwise the format is relaxed and retried.
+const JSON_FAIL = /json_validate_failed|validate json|expected schema|failed_generation/i;
+const FORMAT_UNSUPPORTED = /response_format|json_schema|json_object|schema/i;
+
+function parsesAsJson(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  try { JSON.parse(t); return true; } catch {}
+  const m = t.match(/[\[{][\s\S]*[\]}]/);
+  try { return !!(m && JSON.parse(m[0])); } catch { return false; }
+}
+
+function recovered(content) {
+  return { ok: true, status: 200, headers: new Headers(), json: async () => ({ choices: [{ message: { content } }], recovered: true }) };
+}
+
 // Tries every key; on an all-keys rate limit, waits the shortest
 // retry-after once and tries again. Returns the successful Response.
 async function sendWithRotation(keys, body, signal, onWait) {
   if (!keys.length) throw noKeyError();
-  let schemaDropped = false;
   for (let round = 0; round < 2; round++) {
     let shortestWait = Infinity;
     let lastRes = null;
     for (const key of keys) {
       let res = await groqFetch(key, body, signal);
-      if (res.status === 400 && body.response_format && !schemaDropped) {
-        // Model without strict schema support — retry as plain text.
-        const msg = await errorMessage(res);
-        if (/response_format|json_schema|schema/i.test(msg)) {
-          delete body.response_format;
-          schemaDropped = true;
-          res = await groqFetch(key, body, signal);
-        } else {
-          throw new Error(msg);
+      // JSON format problems: recover the model's answer if it parses,
+      // otherwise step down strict schema → JSON mode → plain text, giving
+      // the retry more room and less reasoning so it can't truncate again.
+      for (let step = 0; res.status === 400 && body.response_format && step < 2; step++) {
+        const e = await readError(res);
+        if (JSON_FAIL.test(`${e.code} ${e.message}`)) {
+          if (parsesAsJson(e.failed)) return recovered(e.failed);
+        } else if (!FORMAT_UNSUPPORTED.test(e.message)) {
+          throw new Error(e.message);
         }
+        body.response_format = body.response_format.type === 'json_schema' ? { type: 'json_object' } : undefined;
+        if (!body.response_format) delete body.response_format;
+        body.max_tokens = Math.min((body.max_tokens || 3000) + 1500, 6000);
+        if (/gpt-oss/i.test(body.model)) body.reasoning_effort = 'low';
+        res = await groqFetch(key, body, signal);
       }
       if (res.ok) return res;
       lastRes = res;
@@ -222,9 +257,18 @@ async function getUsage() {
 async function handleAIRequest(payload) {
   const settings = await getSettings();
   const body = buildBody(payload, settings);
-  const res = await sendWithRotation(settings.keys, body);
-  const data = await res.json();
+  let res = await sendWithRotation(settings.keys, body);
+  let data = await res.json();
   recordUsage(data.usage || data.x_groq?.usage);
+  // Ran out of tokens (usually reasoning ate the budget): retry once with
+  // more room and lighter reasoning rather than hand back cut-off text.
+  if (data.choices?.[0]?.finish_reason === 'length') {
+    body.max_tokens = Math.min((body.max_tokens || 3000) + 2000, 6000);
+    if (/gpt-oss/i.test(body.model)) body.reasoning_effort = 'low';
+    res = await sendWithRotation(settings.keys, body);
+    data = await res.json();
+    recordUsage(data.usage || data.x_groq?.usage);
+  }
   const msg = data.choices?.[0]?.message || {};
   let text = (msg.content || '').trim();
   // Qwen "raw" reasoning arrives inline — strip it from the answer.

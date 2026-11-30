@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Brainbox Gig AI — Fiverr Autofill",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "description": "Brainbox Ecom Lab's Fiverr copilot: plans each gig from live market research, writes every field to Fiverr's limits with free Groq models, and checks it before typing.",
   "permissions": [
     "storage",

@@ -9,7 +9,7 @@
   <img alt="Chrome and Firefox" src="https://img.shields.io/badge/Chrome%20%2B%20Firefox-one%20build-1B2430?style=flat-square">
   <img alt="Manifest V3" src="https://img.shields.io/badge/Manifest-V3-1B2430?style=flat-square">
   <img alt="Groq free tier" src="https://img.shields.io/badge/AI-Groq%20free%20tier-F5C518?style=flat-square&labelColor=1B2430">
-  <img alt="Version 5.1.0" src="https://img.shields.io/badge/version-5.1.0-1B2430?style=flat-square">
+  <img alt="Version 5.1.1" src="https://img.shields.io/badge/version-5.1.1-1B2430?style=flat-square">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1B2430?style=flat-square">
 </p>
 
@@ -196,6 +196,7 @@ Retired Groq models saved in older versions (Llama 3.x, Qwen 3 / 3.6) are switch
 
 <br>
 
+- **5.1.1** · 30 Nov 2026 — Fix “Failed to validate JSON” on packages: recovers Groq's `failed_generation`, steps down to JSON mode, retries cut-off replies, more room for writing.
 - **5.1.0** · 30 Nov 2026 — Power tools merged from `brainbox-power-features` and rebuilt on v5 (page watcher left out: timed reloads of Fiverr read as bot traffic). PRIVACY.md. Firefox data-collection declaration.
 - **5.0.0** · 30 Nov 2026 — Groq only. Research → think → write → check → type pipeline. Researched field specs. Brainbox Studio. Fill this step.
 - **4.0.0** · 30 Nov 2026 — Retired Qwen 3.6 replaced, structured outputs, CSP-safe page hook, redesigned popup and buttons, fast typing.
