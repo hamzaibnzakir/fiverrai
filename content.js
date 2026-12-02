@@ -636,6 +636,9 @@ async function getStrategy(kw, { force = false } = {}) {
   const brief = await researchMarket(kw, null);
   if (!isFast()) await sleep(Math.max(0, 700 - (Date.now() - t0))); // let the scan read on screen
   Studio.research(brief, kw, faiResearchEnabled);
+  // Give the research numbers time to count up before planning takes over
+  // the panel; before this they were replaced the instant they arrived.
+  await sleep(isFast() ? 350 : 1500);
   if (!force) {
     const cached = getCachedStrategy(kw);
     if (cached) {

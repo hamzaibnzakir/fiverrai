@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="500" viewBox="0 0 1280 500" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Brainbox Gig AI typing a Fiverr gig title within its 74-character limit and passing five checks">
+<style>
+@keyframes type { 0%,8.00% { width:0 } 46.00%,92.00% { width:610px } 100% { width:610px } }
+@keyframes meter { 0%,8.00% { width:0 } 46.00%,100% { width:534px } }
+@keyframes meterColor { 0%,39.00% { fill:#F5C518 } 40.00%,100% { fill:#4ADE80 } }
+@keyframes count { 0%,8.00% { opacity:1 } 46.00%,100% { opacity:0 } }
+@keyframes countEnd { 0%,45.50% { opacity:0 } 46.00%,100% { opacity:1 } }
+@keyframes caret { 0%,49% { opacity:1 } 50%,100% { opacity:0 } }
+@keyframes caretMove { 0%,8.00% { transform:translateX(0) } 46.00%,100% { transform:translateX(610px) } }
+@keyframes glow { 0%,6.00% { stroke:#3A4552 } 8.00%,46.00% { stroke:#F5C518 } 48.00%,100% { stroke:#4ADE80 } }
+@keyframes done { 0%,64.00% { opacity:0; transform:scale(.6) } 68.00% { opacity:1; transform:scale(1.08) } 70.00%,92.00% { opacity:1; transform:scale(1) } 100% { opacity:0; transform:scale(1) } }
+@keyframes fadeAll { 0%,92.00% { opacity:1 } 97.00% { opacity:0 } 100% { opacity:1 } }
+.typed { animation: type 10s steps(45) infinite; }
+.meter { animation: meter 10s linear infinite, meterColor 10s linear infinite; }
+.count { animation: count 10s linear infinite; }
+.countEnd { animation: countEnd 10s linear infinite; }
+.caret { animation: caret .9s steps(1) infinite; }
+.caretWrap { animation: caretMove 10s steps(45) infinite; }
+.field { animation: glow 10s linear infinite; }
+.done { transform-box: fill-box; transform-origin: center; animation: done 10s ease-out infinite; }
+.loop { animation: fadeAll 10s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .typed, .meter, .count, .countEnd, .caret, .caretWrap, .field, .done, .loop, .chk { animation: none !important; }
+  .typed { width:610px } .meter { width:534px; fill:#4ADE80 } .count { opacity:0 } .countEnd, .chk, .done { opacity:1 }
+}
+@keyframes c0 { 0%,47.00% { opacity:0; transform:translateY(8px) } 49.50%,92.00% { opacity:1; transform:translateY(0) } 100% { opacity:0 } }
+.c0 { animation: c0 10s ease-out infinite; }
+@keyframes c1 { 0%,50.20% { opacity:0; transform:translateY(8px) } 52.70%,92.00% { opacity:1; transform:translateY(0) } 100% { opacity:0 } }
+.c1 { animation: c1 10s ease-out infinite; }
+@keyframes c2 { 0%,53.40% { opacity:0; transform:translateY(8px) } 55.90%,92.00% { opacity:1; transform:translateY(0) } 100% { opacity:0 } }
+.c2 { animation: c2 10s ease-out infinite; }
+@keyframes c3 { 0%,56.60% { opacity:0; transform:translateY(8px) } 59.10%,92.00% { opacity:1; transform:translateY(0) } 100% { opacity:0 } }
+.c3 { animation: c3 10s ease-out infinite; }
+@keyframes c4 { 0%,59.80% { opacity:0; transform:translateY(8px) } 62.30%,92.00% { opacity:1; transform:translateY(0) } 100% { opacity:0 } }
+.c4 { animation: c4 10s ease-out infinite; }
+</style>
+<defs>
+  <clipPath id="clipText"><rect class="typed" x="182" y="300" height="64" width="0"/></clipPath>
+  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#FFFFFF" stroke-opacity=".035"/></pattern>
+</defs>
+<rect width="1280" height="500" rx="24" fill="#1B2430"/>
+<rect width="1280" height="500" rx="24" fill="url(#grid)"/>
+
+<!-- brand -->
+<g transform="translate(96 72)">
+  <rect width="44" height="44" rx="11" fill="none" stroke="#F5C518" stroke-width="3.5"/>
+  <rect x="14" y="14" width="16" height="16" rx="3" fill="#FFFFFF"/>
+  <text x="62" y="31" font-size="22" font-weight="700" fill="#FFFFFF">Brainbox Gig AI</text>
+</g>
+<text x="1184" y="103" text-anchor="end" font-size="15" fill="#8691A0">Chrome + Firefox · runs on Groq's free tier</text>
+
+<!-- headline -->
+<text x="96" y="196" font-size="62" font-weight="800" fill="#FFFFFF" letter-spacing="-1.6">Fiverr gigs, written</text>
+<text x="96" y="262" font-size="62" font-weight="800" fill="#FFFFFF" letter-spacing="-1.6">to the character.</text>
+<rect x="96" y="272" width="482" height="10" rx="2" fill="#F5C518" opacity=".9"/>
+
+<g class="loop">
+  <!-- the field -->
+  <rect class="field" x="96" y="300" width="760" height="64" rx="10" fill="#FFFFFF" stroke="#3A4552" stroke-width="3"/>
+  <text x="118" y="340" font-size="22" font-weight="700" fill="#1B2430">I will</text>
+  <g clip-path="url(#clipText)"><text x="188" y="340" font-size="22" fill="#1B2430">design a high converting Shopify landing page</text></g>
+  <g class="caretWrap"><rect class="caret" x="188" y="318" width="3" height="28" fill="#1B2430"/></g>
+
+  <!-- meter -->
+  <rect x="96" y="378" width="760" height="8" rx="4" fill="#26313F"/>
+  <rect x="558" y="378" width="236" height="8" fill="#4ADE80" fill-opacity=".18"/>
+  <rect class="meter" x="96" y="378" width="0" height="8" rx="4" fill="#F5C518"/>
+  <text class="count" x="856" y="288" text-anchor="end" font-size="14" fill="#8691A0">typing…</text>
+  <text class="countEnd" x="856" y="288" text-anchor="end" font-size="14" fill="#4ADE80" font-weight="600">52 / 74 · in the sweet spot</text>
+
+  <g transform="translate(96 416)"><g class="chk c0">
+  <rect width="197" height="34" rx="9" fill="#26313F" stroke="#334050"/>
+  <circle cx="18" cy="17" r="8" fill="#4ADE80"/><path d="M14 17.2l2.6 2.6 4.9-5.2" stroke="#1B2430" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="34" y="22" font-size="14" fill="#E9EDF2">Fits 74 characters</text>
+</g></g><g transform="translate(303 416)"><g class="chk c1">
+  <rect width="180" height="34" rx="9" fill="#26313F" stroke="#334050"/>
+  <circle cx="18" cy="17" r="8" fill="#4ADE80"/><path d="M14 17.2l2.6 2.6 4.9-5.2" stroke="#1B2430" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="34" y="22" font-size="14" fill="#E9EDF2">Keyword up front</text>
+</g></g><g transform="translate(493 416)"><g class="chk c2">
+  <rect width="130" height="34" rx="9" fill="#26313F" stroke="#334050"/>
+  <circle cx="18" cy="17" r="8" fill="#4ADE80"/><path d="M14 17.2l2.6 2.6 4.9-5.2" stroke="#1B2430" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="34" y="22" font-size="14" fill="#E9EDF2">No &amp; / &quot; +</text>
+</g></g><g transform="translate(633 416)"><g class="chk c3">
+  <rect width="172" height="34" rx="9" fill="#26313F" stroke="#334050"/>
+  <circle cx="18" cy="17" r="8" fill="#4ADE80"/><path d="M14 17.2l2.6 2.6 4.9-5.2" stroke="#1B2430" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="34" y="22" font-size="14" fill="#E9EDF2">No contact info</text>
+</g></g><g transform="translate(815 416)"><g class="chk c4">
+  <rect width="130" height="34" rx="9" fill="#26313F" stroke="#334050"/>
+  <circle cx="18" cy="17" r="8" fill="#4ADE80"/><path d="M14 17.2l2.6 2.6 4.9-5.2" stroke="#1B2430" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="34" y="22" font-size="14" fill="#E9EDF2">No clichés</text>
+</g></g>
+
+  <!-- done stamp -->
+  <g class="done">
+    <rect x="920" y="150" width="264" height="168" rx="18" fill="#F5C518"/>
+    <text x="1052" y="222" text-anchor="middle" font-size="46" font-weight="800" fill="#1B2430" letter-spacing="-1">Written.</text>
+    <text x="1052" y="258" text-anchor="middle" font-size="16" fill="#1B2430">5 of 5 checks passed</text>
+    <text x="1052" y="284" text-anchor="middle" font-size="16" fill="#1B2430">You review. You save.</text>
+  </g>
+</g>
+</svg>
